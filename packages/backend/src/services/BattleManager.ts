@@ -62,6 +62,22 @@ export class BattleManager {
     this.abilityExecutors.delete(battleId);
   }
 
+  /**
+   * Release all in-memory state of a finished battle. Must run after the final
+   * broadcast (broadcastToBattle looks the battle up in this map).
+   */
+  private finalizeBattle(battleId: string): void {
+    const battle = this.battles.get(battleId);
+    if (battle) {
+      for (const id of [battle.player1.userId, battle.player2.userId]) {
+        const conn = this.connections.get(id);
+        if (conn && conn.battleId === battleId) conn.battleId = undefined;
+      }
+    }
+    this.battles.delete(battleId);
+    this.abilityExecutors.delete(battleId);
+  }
+
   private setupWebSocket() {
     this.fastify.get(
       "/ws/battle",
@@ -100,7 +116,22 @@ export class BattleManager {
           username: user.username,
           socket: socket,
         };
-        this.connections.set(user.userId, playerConnection);
+        // Replace any previous connection of this user (reconnect): keep the
+        // battle/queue state on the new connection and close the old socket.
+        const previous = this.connections.get(user.userId);
+        if (previous) {
+          playerConnection.battleId = previous.battleId;
+          const queued = this.waitingQueue.get(user.userId);
+          if (queued) queued.connection = playerConnection;
+          this.connections.set(user.userId, playerConnection);
+          try {
+            previous.socket.close(4000, "replaced");
+          } catch {
+            // ignore
+          }
+        } else {
+          this.connections.set(user.userId, playerConnection);
+        }
 
         this.fastify.log.info(`Player ${user.username} connected`);
 
@@ -121,7 +152,7 @@ export class BattleManager {
         });
 
         socket.on("close", () => {
-          this.handleDisconnect(user.userId);
+          this.handleDisconnect(playerConnection);
         });
       },
     );
@@ -154,9 +185,11 @@ export class BattleManager {
     }
   }
 
-  private handleDisconnect(userId: string) {
+  private handleDisconnect(closed: PlayerConnection) {
+    const userId = closed.userId;
     const connection = this.connections.get(userId);
-    if (!connection) return;
+    // Ignore close events of sockets that were already replaced by a reconnect.
+    if (!connection || connection !== closed) return;
 
     this.fastify.log.info(`Player ${connection.username} disconnected`);
     this.waitingQueue.delete(userId);
@@ -174,7 +207,7 @@ export class BattleManager {
         battle.endedAt = new Date();
 
         const opponentConn = this.connections.get(winnerId);
-        if (opponentConn) {
+        if (opponentConn && opponentConn.socket.readyState === 1) {
           opponentConn.socket.send(
             JSON.stringify({
               type: "battle_end",
@@ -185,6 +218,8 @@ export class BattleManager {
           );
         }
       }
+      // Release memory of the (abandoned) battle.
+      this.finalizeBattle(connection.battleId);
     }
 
     this.connections.delete(userId);
@@ -254,6 +289,9 @@ export class BattleManager {
 
     if (waitingEntry && waitingEntry.userId !== connection.userId) {
       const battleId = crypto.randomUUID();
+      // Claim the waiting entry synchronously so two concurrent queuers
+      // cannot both pair with it.
+      this.waitingQueue.delete(waitingEntry.userId);
       const battle = await this.createBattle(
         battleId,
         waitingEntry.userId,
@@ -400,8 +438,9 @@ export class BattleManager {
     const player1Conn = this.connections.get(battle.player1.userId);
     const player2Conn = this.connections.get(battle.player2.userId);
 
-    if (player1Conn) player1Conn.socket.send(messageStr);
-    if (player2Conn) player2Conn.socket.send(messageStr);
+    for (const conn of [player1Conn, player2Conn]) {
+      if (conn && conn.socket.readyState === 1) conn.socket.send(messageStr);
+    }
   }
 
   private async handleBattleAction(
@@ -480,7 +519,11 @@ export class BattleManager {
         battle,
         winnerId: battle.winnerId,
       });
-      await this.saveBattleResult(battle);
+      try {
+        await this.saveBattleResult(battle);
+      } finally {
+        this.finalizeBattle(battleId);
+      }
     } else {
       this.broadcastToBattle(battleId, { type: "state_update", battle });
     }

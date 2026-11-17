@@ -9,7 +9,7 @@ import { cardRoutes } from "./routes/cards";
 import { deckRoutes } from "./routes/decks";
 import { battleRoutes } from "./routes/battles";
 import { userRoutes } from "./routes/users";
-import { initDatabase } from "./db/init";
+import { initDatabase, sql as pgClient } from "./db/init";
 import { registerAuthenticate } from "./plugins/authenticate";
 import { BattleManager } from "./services/BattleManager";
 
@@ -84,7 +84,22 @@ async function start() {
 start();
 
 // Graceful shutdown
-process.on("SIGTERM", async () => {
-  await fastify.close();
-  process.exit(0);
-});
+let shuttingDown = false;
+async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  fastify.log.info(`${signal} received, shutting down`);
+  setTimeout(() => process.exit(1), 10_000).unref();
+  let code = 0;
+  try {
+    await fastify.close();
+    await pgClient.end({ timeout: 5 });
+  } catch (err) {
+    fastify.log.error(err);
+    code = 1;
+  } finally {
+    process.exit(code);
+  }
+}
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown("SIGINT"));

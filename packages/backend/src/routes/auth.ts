@@ -31,29 +31,29 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       // Hash password
       const passwordHash = await argon2.hash(body.password);
 
-      // Create user
-      const [user] = await db
-        .insert(users)
-        .values({
-          username: body.username,
-          email: body.email,
-          passwordHash,
-          faction: body.faction,
-        })
-        .returning({
-          id: users.id,
-          username: users.username,
-          email: users.email,
-          level: users.level,
-          rating: users.rating,
-          faction: users.faction,
-        });
+      // Create user, stats and starter cards atomically
+      const user = await db.transaction(async (tx) => {
+        const [created] = await tx
+          .insert(users)
+          .values({
+            username: body.username,
+            email: body.email,
+            passwordHash,
+            faction: body.faction,
+          })
+          .returning({
+            id: users.id,
+            username: users.username,
+            email: users.email,
+            level: users.level,
+            rating: users.rating,
+            faction: users.faction,
+          });
 
-      // Create user stats
-      await db.insert(userStats).values({ userId: user.id });
-
-      // Give starter cards
-      await giveStarterCards(user.id, body.faction);
+        await tx.insert(userStats).values({ userId: created.id });
+        await giveStarterCards(tx, created.id, body.faction);
+        return created;
+      });
 
       // Generate tokens
       const accessToken = fastify.jwt.sign(
@@ -189,26 +189,26 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
   });
 };
 
-async function giveStarterCards(userId: string, faction: string) {
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function giveStarterCards(tx: Tx, userId: string, faction: string) {
   // Get 10 starter cards based on faction
-  const starterCards = await db
+  const starterCards = await tx
     .select({ id: cards.id })
     .from(cards)
     .where(or(eq(cards.faction, faction), eq(cards.faction, "Neutral")))
     .orderBy(cards.energyCost)
     .limit(10);
 
-  for (const card of starterCards) {
-    await db
-      .insert(userCards)
-      .values({
-        userId,
-        cardId: card.id,
-        quantity: 3,
-      })
-      .onConflictDoUpdate({
-        target: [userCards.userId, userCards.cardId],
-        set: { quantity: sql`${userCards.quantity} + 3` },
-      });
-  }
+  if (starterCards.length === 0) return;
+
+  await tx
+    .insert(userCards)
+    .values(
+      starterCards.map((card) => ({ userId, cardId: card.id, quantity: 3 }))
+    )
+    .onConflictDoUpdate({
+      target: [userCards.userId, userCards.cardId],
+      set: { quantity: sql`${userCards.quantity} + 3` },
+    });
 }
