@@ -13,7 +13,6 @@ import {
   AbilityEffect,
   TRIGGER_PRIORITY,
   type AbilityContext,
-  type AbilityDefinition,
   type BattleState,
   type Card,
   BattleType,

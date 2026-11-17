@@ -13,11 +13,10 @@ import {
   BattleType,
   BattleAction,
   AbilityTrigger,
-  AbilityTarget,
 } from "@tk/shared";
 import { db } from "../db/init";
 import { users, decks, battles, userStats, cards } from "../db/schema";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { config } from "../config";
 import { AbilityExecutor } from "./AbilityExecutor";
 
@@ -67,51 +66,51 @@ export class BattleManager {
     this.fastify.get(
       "/ws/battle",
       { websocket: true },
-      async (connection, req) => {
+      async (socket, req) => {
         const url = new URL(req.url || "", `http://${req.headers.host}`);
         const token = url.searchParams.get("token");
 
         if (!token) {
-          connection.socket.send(
+          socket.send(
             JSON.stringify({
               type: "error",
               code: "invalid_token",
               message: "No token provided",
             }),
           );
-          connection.socket.close();
+          socket.close();
           return;
         }
 
         const user = await this.validateToken(token);
         if (!user) {
-          connection.socket.send(
+          socket.send(
             JSON.stringify({
               type: "error",
               code: "invalid_token",
               message: "Invalid or expired token",
             }),
           );
-          connection.socket.close();
+          socket.close();
           return;
         }
 
         const playerConnection: PlayerConnection = {
           userId: user.userId,
           username: user.username,
-          socket: connection.socket,
+          socket: socket,
         };
         this.connections.set(user.userId, playerConnection);
 
         this.fastify.log.info(`Player ${user.username} connected`);
 
-        connection.socket.on("message", async (message: Buffer | string) => {
+        socket.on("message", async (message: Buffer | string) => {
           try {
             const data = JSON.parse(message.toString());
             await this.handleMessage(playerConnection, data);
           } catch (err) {
             this.fastify.log.error(`WebSocket error: ${String(err)}`);
-            connection.socket.send(
+            socket.send(
               JSON.stringify({
                 type: "error",
                 code: "invalid_message",
@@ -121,7 +120,7 @@ export class BattleManager {
           }
         });
 
-        connection.socket.on("close", () => {
+        socket.on("close", () => {
           this.handleDisconnect(user.userId);
         });
       },
@@ -228,6 +227,29 @@ export class BattleManager {
     connection: PlayerConnection,
     payload: { userId: string; deckId: string },
   ) {
+    // Only allow queueing with a deck owned by the authenticated user.
+    const deckId = typeof payload?.deckId === "string" ? payload.deckId : "";
+    const isUuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        deckId,
+      );
+    const [ownedDeck] = isUuid
+      ? await db
+          .select({ id: decks.id })
+          .from(decks)
+          .where(and(eq(decks.id, deckId), eq(decks.userId, connection.userId)))
+      : [];
+    if (!ownedDeck) {
+      connection.socket.send(
+        JSON.stringify({
+          type: "error",
+          code: "invalid_deck",
+          message: "Deck not found",
+        }),
+      );
+      return;
+    }
+
     const waitingEntry = Array.from(this.waitingQueue.values())[0];
 
     if (waitingEntry && waitingEntry.userId !== connection.userId) {
@@ -237,7 +259,7 @@ export class BattleManager {
         waitingEntry.userId,
         connection.userId,
         waitingEntry.deckId,
-        payload.deckId,
+        deckId,
       );
 
       this.battles.set(battleId, battle);
@@ -250,7 +272,7 @@ export class BattleManager {
     } else {
       this.waitingQueue.set(connection.userId, {
         userId: connection.userId,
-        deckId: payload.deckId,
+        deckId,
         connection,
       });
 
@@ -786,17 +808,14 @@ export class BattleManager {
   private removePassiveEffects(
     battle: BattleState,
     card: Card,
-    playerId: string,
+    _playerId: string,
   ): void {
     const executor = this.getAbilityExecutor(battle.id);
     const buffManager = executor.getBuffManager();
 
     // Get all active effects on the card and remove them
-    const activeEffects = buffManager.getActiveEffects(card);
-    for (const effect of activeEffects) {
-      // The BuffManager will handle stat restoration when effects are removed
-      // We just need to clear the effects array
-    }
+    // (stat restoration is handled by clearing the effects array below)
+    void buffManager;
 
     // Clear active effects from the card
     if ((card as any).activeEffects) {

@@ -41,8 +41,10 @@ export default function Battle() {
 
   const connectWebSocket = () => {
     const accessToken = useAuthStore.getState().accessToken;
+    if (!accessToken) return;
+    const scheme = window.location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(
-      `ws://localhost:3000/ws/battle?token=${accessToken}`
+      `${scheme}://${window.location.host}/ws/battle?token=${encodeURIComponent(accessToken)}`
     );
 
     ws.onopen = () => {

@@ -14,7 +14,7 @@ export class SummonHandler implements EffectHandler {
   apply(
     battle: BattleState,
     context: AbilityContext,
-    target: Target
+    _target: Target
   ): EffectHandlerResult {
     const effects: EffectHandlerResult["effects"] = [];
     const stateChanges: EffectHandlerResult["stateChanges"] = [];

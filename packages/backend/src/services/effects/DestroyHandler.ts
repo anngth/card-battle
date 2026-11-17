@@ -12,7 +12,7 @@ import { EffectHandler, EffectHandlerResult, findCard } from "./types";
 export class DestroyHandler implements EffectHandler {
   apply(
     battle: BattleState,
-    context: AbilityContext,
+    _context: AbilityContext,
     target: Target
   ): EffectHandlerResult {
     const effects: EffectHandlerResult["effects"] = [];

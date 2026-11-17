@@ -14,6 +14,8 @@ import { registerAuthenticate } from "./plugins/authenticate";
 import { BattleManager } from "./services/BattleManager";
 
 const fastify = Fastify({
+  // Set TRUST_PROXY=true behind nginx/load balancer so rate limits use client IPs
+  trustProxy: process.env.TRUST_PROXY === "true",
   logger: {
     level: config.env === "development" ? "debug" : "info",
   },
@@ -57,7 +59,7 @@ await fastify.register(deckRoutes, { prefix: "/api/v1/decks" });
 await fastify.register(battleRoutes, { prefix: "/api/v1/battles" });
 
 // Initialize Battle Manager (WebSocket handler)
-const battleManager = new BattleManager(fastify);
+new BattleManager(fastify);
 
 // Start server
 async function start() {

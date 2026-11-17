@@ -13,7 +13,6 @@ import {
   AbilityEffect,
   StackBehavior,
   validateAbilityDefinition,
-  type AbilityDefinition,
 } from "@tk/shared";
 
 // ============================================

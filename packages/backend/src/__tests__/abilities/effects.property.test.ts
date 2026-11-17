@@ -14,7 +14,6 @@ import {
   AbilityTrigger,
   AbilityTarget,
   AbilityEffect,
-  StackBehavior,
   type AbilityContext,
   type AbilityDefinition,
   type BattleState,
@@ -24,7 +23,6 @@ import {
   CardType,
   Faction,
   CardRarity,
-  GAME_CONFIG,
 } from "@tk/shared";
 import { DamageHandler } from "../../services/effects/DamageHandler";
 import { HealHandler } from "../../services/effects/HealHandler";
@@ -229,7 +227,7 @@ describe("Effect Handlers - Property Tests", () => {
               targetCard.id
             );
 
-            const result = healHandler.apply(battle, context, {
+            healHandler.apply(battle, context, {
               type: "card",
               id: targetCard.id,
             });

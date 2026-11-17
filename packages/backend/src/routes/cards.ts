@@ -5,7 +5,7 @@ import { eq, asc, sql } from "drizzle-orm";
 
 export const cardRoutes: FastifyPluginAsync = async (fastify) => {
   // Get all cards
-  fastify.get("/", async (request, reply) => {
+  fastify.get("/", async (_request, reply) => {
     try {
       const allCards = await db
         .select()

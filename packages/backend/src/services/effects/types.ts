@@ -8,7 +8,6 @@ import {
   AppliedEffect,
   StateChange,
   Target,
-  AbilityEffect,
 } from "@tk/shared";
 import { BattleState, BattlePlayer } from "@tk/shared";
 import { Card } from "@tk/shared";

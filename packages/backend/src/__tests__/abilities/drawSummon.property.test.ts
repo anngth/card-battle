@@ -148,19 +148,11 @@ describe("Draw Card and Summon Effects - Property Tests", () => {
               "player1"
             );
 
-            const initialDeckSize = (battle.player1 as any).deck.length;
-            const initialHand = battle.player1.hand.length;
 
             drawCardHandler.apply(battle, context, {
               type: "player",
               id: "player1",
             });
-
-            const cardsDrawn = Math.min(
-              cardsToDraw,
-              initialDeckSize,
-              GAME_CONFIG.MAX_HAND_SIZE - initialHand
-            );
 
             // Hand should have gained cards (up to max)
             expect(battle.player1.hand.length).toBeLessThanOrEqual(

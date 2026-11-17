@@ -225,11 +225,7 @@ export class AbilityExecutor {
       if (!card) continue;
 
       // Queue ON_DEATH abilities
-      const abilities = card.abilities || [];
-      for (const ability of abilities) {
-        // Check if ability has ON_DEATH trigger (would need to parse effect JSON)
-        // For now, skip this as abilities are stored differently
-      }
+      // TODO: ON_DEATH abilities are not queued yet (abilities are stored as JSON).
 
       // Move card to graveyard
       const p1Index = battle.player1.board.findIndex(

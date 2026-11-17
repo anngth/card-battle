@@ -81,10 +81,11 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       };
     } catch (error) {
       fastify.log.error(error);
-      if (error instanceof ZodError) {
-        return reply
-          .code(400)
-          .send({ error: "Registration failed", issues: error.issues });
+      if (error instanceof ZodError || (error as Error)?.name === "ZodError") {
+        return reply.code(400).send({
+          error: "Registration failed",
+          issues: (error as ZodError).issues,
+        });
       }
       return reply.code(400).send({ error: "Registration failed" });
     }
