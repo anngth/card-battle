@@ -10,6 +10,7 @@ import { deckRoutes } from "./routes/decks";
 import { battleRoutes } from "./routes/battles";
 import { userRoutes } from "./routes/users";
 import { initDatabase } from "./db/init";
+import { registerAuthenticate } from "./plugins/authenticate";
 import { BattleManager } from "./services/BattleManager";
 
 const fastify = Fastify({
@@ -27,6 +28,8 @@ await fastify.register(cors, {
 await fastify.register(jwt, {
   secret: config.jwtSecret,
 });
+
+registerAuthenticate(fastify);
 
 await fastify.register(websocket);
 

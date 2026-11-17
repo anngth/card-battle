@@ -135,7 +135,10 @@ export class BattleManager {
       const decoded = this.fastify.jwt.verify(token) as {
         userId: string;
         username?: string;
+        type?: string;
       };
+
+      if (decoded.type !== "access") return null;
 
       if (!decoded.username) {
         const [user] = await db

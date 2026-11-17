@@ -76,9 +76,8 @@ export const cardRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Craft a card
-  fastify.post("/craft", async (request, reply) => {
+  fastify.post("/craft", { preHandler: fastify.authenticate }, async (request, reply) => {
     try {
-      await request.jwtVerify();
       const { userId } = request.user as { userId: string };
       const { cardId } = request.body as { cardId: string };
 

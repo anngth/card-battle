@@ -31,7 +31,7 @@ services:
       DB_NAME: three_kingdoms
       DB_USER: postgres
       DB_PASSWORD: postgres
-      JWT_SECRET: ${JWT_SECRET:-change-this-in-production}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set (>=32 chars)}
       CORS_ORIGINS: http://localhost:5173,http://localhost
     ports:
       - "3000:3000"

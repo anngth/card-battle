@@ -1,14 +1,13 @@
 import { FastifyPluginAsync } from "fastify";
 import { db } from "../db/init";
 import { battles, decks, users } from "../db/schema";
-import { eq, or, desc } from "drizzle-orm";
+import { eq, or, and, desc } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 export const battleRoutes: FastifyPluginAsync = async (fastify) => {
   // Get user's battle history
-  fastify.get("/history", async (request, reply) => {
+  fastify.get("/history", { preHandler: fastify.authenticate }, async (request, reply) => {
     try {
-      await request.jwtVerify();
       const { userId } = request.user as { userId: string };
 
       // Create aliases for multiple user joins
@@ -47,14 +46,20 @@ export const battleRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Get battle details
-  fastify.get("/:id", async (request, reply) => {
+  fastify.get("/:id", { preHandler: fastify.authenticate }, async (request, reply) => {
     try {
       const { id } = request.params as { id: string };
+      const { userId } = request.user as { userId: string };
 
       const [battle] = await db
         .select()
         .from(battles)
-        .where(eq(battles.id, id));
+        .where(
+          and(
+            eq(battles.id, id),
+            or(eq(battles.player1Id, userId), eq(battles.player2Id, userId)),
+          ),
+        );
 
       if (!battle) {
         return reply.code(404).send({ error: "Battle not found" });
@@ -68,9 +73,8 @@ export const battleRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Queue for ranked match
-  fastify.post("/queue/ranked", async (request, reply) => {
+  fastify.post("/queue/ranked", { preHandler: fastify.authenticate }, async (request, reply) => {
     try {
-      await request.jwtVerify();
       const { userId } = request.user as { userId: string };
       const { deckId } = request.body as { deckId: string };
 
@@ -78,7 +82,7 @@ export const battleRoutes: FastifyPluginAsync = async (fastify) => {
       const [deck] = await db
         .select({ id: decks.id })
         .from(decks)
-        .where(eq(decks.id, deckId));
+        .where(and(eq(decks.id, deckId), eq(decks.userId, userId)));
 
       if (!deck) {
         return reply.code(404).send({ error: "Deck not found" });

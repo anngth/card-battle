@@ -5,9 +5,8 @@ import { eq, desc } from "drizzle-orm";
 
 export const userRoutes: FastifyPluginAsync = async (fastify) => {
   // Get user profile
-  fastify.get("/profile", async (request, reply) => {
+  fastify.get("/profile", { preHandler: fastify.authenticate }, async (request, reply) => {
     try {
-      await request.jwtVerify();
       const { userId } = request.user as { userId: string };
 
       const [user] = await db

@@ -4,10 +4,15 @@ import { RegisterSchema, LoginSchema } from "@tk/shared";
 import { db } from "../db/init";
 import { users, userStats, userCards, cards } from "../db/schema";
 import { eq, or, sql } from "drizzle-orm";
+import { ZodError } from "zod";
+
+const authRateLimit = {
+  config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+};
 
 export const authRoutes: FastifyPluginAsync = async (fastify) => {
   // Register new user
-  fastify.post("/register", async (request, reply) => {
+  fastify.post("/register", authRateLimit, async (request, reply) => {
     try {
       const body = RegisterSchema.parse(request.body);
 
@@ -52,7 +57,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
 
       // Generate tokens
       const accessToken = fastify.jwt.sign(
-        { userId: user.id, username: user.username },
+        { userId: user.id, username: user.username, type: "access" },
         { expiresIn: "15m" }
       );
 
@@ -76,14 +81,17 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       };
     } catch (error) {
       fastify.log.error(error);
-      return reply
-        .code(400)
-        .send({ error: "Registration failed", details: error });
+      if (error instanceof ZodError) {
+        return reply
+          .code(400)
+          .send({ error: "Registration failed", issues: error.issues });
+      }
+      return reply.code(400).send({ error: "Registration failed" });
     }
   });
 
   // Login
-  fastify.post("/login", async (request, reply) => {
+  fastify.post("/login", authRateLimit, async (request, reply) => {
     try {
       const body = LoginSchema.parse(request.body);
 
@@ -119,7 +127,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
 
       // Generate tokens
       const accessToken = fastify.jwt.sign(
-        { userId: user.id, username: user.username },
+        { userId: user.id, username: user.username, type: "access" },
         { expiresIn: "15m" }
       );
 
@@ -160,8 +168,16 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.code(401).send({ error: "Invalid refresh token" });
       }
 
+      const [user] = await db
+        .select({ username: users.username })
+        .from(users)
+        .where(eq(users.id, decoded.userId));
+      if (!user) {
+        return reply.code(401).send({ error: "Invalid refresh token" });
+      }
+
       const accessToken = fastify.jwt.sign(
-        { userId: decoded.userId },
+        { userId: decoded.userId, username: user.username, type: "access" },
         { expiresIn: "15m" }
       );
 

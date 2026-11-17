@@ -4,13 +4,21 @@ dotenvConfig();
 
 const DEFAULT_JWT_SECRET = "dev-secret-change-in-production";
 
+const KNOWN_PLACEHOLDER_SECRETS = new Set([
+  DEFAULT_JWT_SECRET,
+  "change-this-in-production",
+]);
+
 function getJwtSecret(): string {
   const secret = process.env.JWT_SECRET || DEFAULT_JWT_SECRET;
 
   // Validate JWT secret in production
-  if (process.env.NODE_ENV === "production" && secret === DEFAULT_JWT_SECRET) {
+  if (
+    process.env.NODE_ENV === "production" &&
+    (KNOWN_PLACEHOLDER_SECRETS.has(secret) || secret.length < 32)
+  ) {
     throw new Error(
-      "JWT_SECRET must be set in production environment. Please set a strong, unique secret."
+      "JWT_SECRET must be set in production to a unique value of at least 32 characters."
     );
   }
 

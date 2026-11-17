@@ -6,9 +6,8 @@ import { eq, and, inArray, desc } from "drizzle-orm";
 
 export const deckRoutes: FastifyPluginAsync = async (fastify) => {
   // Get user's decks
-  fastify.get("/", async (request, reply) => {
+  fastify.get("/", { preHandler: fastify.authenticate }, async (request, reply) => {
     try {
-      await request.jwtVerify();
       const { userId } = request.user as { userId: string };
 
       const userDecks = await db
@@ -25,12 +24,16 @@ export const deckRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Get single deck
-  fastify.get("/:id", async (request, reply) => {
+  fastify.get("/:id", { preHandler: fastify.authenticate }, async (request, reply) => {
     try {
-      await request.jwtVerify();
       const { id } = request.params as { id: string };
 
-      const [deck] = await db.select().from(decks).where(eq(decks.id, id));
+      const { userId } = request.user as { userId: string };
+
+      const [deck] = await db
+        .select()
+        .from(decks)
+        .where(and(eq(decks.id, id), eq(decks.userId, userId)));
 
       if (!deck) {
         return reply.code(404).send({ error: "Deck not found" });
@@ -44,9 +47,8 @@ export const deckRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Create deck
-  fastify.post("/", async (request, reply) => {
+  fastify.post("/", { preHandler: fastify.authenticate }, async (request, reply) => {
     try {
-      await request.jwtVerify();
       const { userId } = request.user as { userId: string };
       const reqBody = request.body as Record<string, unknown>;
 
@@ -85,16 +87,13 @@ export const deckRoutes: FastifyPluginAsync = async (fastify) => {
       return { deck };
     } catch (error) {
       fastify.log.error(error);
-      return reply
-        .code(400)
-        .send({ error: "Failed to create deck", details: error });
+      return reply.code(400).send({ error: "Failed to create deck" });
     }
   });
 
   // Update deck
-  fastify.put("/:id", async (request, reply) => {
+  fastify.put("/:id", { preHandler: fastify.authenticate }, async (request, reply) => {
     try {
-      await request.jwtVerify();
       const { userId } = request.user as { userId: string };
       const { id } = request.params as { id: string };
       const reqBody = request.body as Record<string, unknown>;
@@ -129,9 +128,8 @@ export const deckRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Delete deck
-  fastify.delete("/:id", async (request, reply) => {
+  fastify.delete("/:id", { preHandler: fastify.authenticate }, async (request, reply) => {
     try {
-      await request.jwtVerify();
       const { userId } = request.user as { userId: string };
       const { id } = request.params as { id: string };
 
