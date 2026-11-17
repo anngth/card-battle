@@ -89,7 +89,7 @@ async function shutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
   fastify.log.info(`${signal} received, shutting down`);
-  setTimeout(() => process.exit(1), 10_000).unref();
+  setTimeout(() => process.exit(1), 8_000).unref();
   let code = 0;
   try {
     await fastify.close();

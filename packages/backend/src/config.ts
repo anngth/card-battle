@@ -15,7 +15,9 @@ function getJwtSecret(): string {
   // Validate JWT secret in production
   if (
     process.env.NODE_ENV === "production" &&
-    (KNOWN_PLACEHOLDER_SECRETS.has(secret) || secret.length < 32)
+    (KNOWN_PLACEHOLDER_SECRETS.has(secret) ||
+      /change[-_]?(this|me)/i.test(secret) ||
+      secret.length < 32)
   ) {
     throw new Error(
       "JWT_SECRET must be set in production to a unique value of at least 32 characters."

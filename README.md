@@ -65,11 +65,33 @@ npm test              # Run tests
 ```env
 DB_HOST=localhost
 DB_PORT=5432
-DB_NAME=card_battle
+DB_NAME=three_kingdoms
 DB_USER=postgres
 DB_PASSWORD=
-JWT_SECRET=your-secret
+JWT_SECRET=            # production: >= 32 random chars (openssl rand -hex 32)
+CORS_ORIGINS=http://localhost:5173
+TRUST_PROXY=false      # true only behind nginx/LB that overwrites X-Forwarded-For
 ```
+
+## Docker
+
+```bash
+export DB_PASSWORD=$(openssl rand -hex 16)   # required
+export JWT_SECRET=$(openssl rand -hex 32)    # required, >= 32 chars
+docker compose up -d --build   # web :80, API 127.0.0.1:3000, Postgres 127.0.0.1:5432
+```
+
+- `DB_PASSWORD` only applies when the `postgres_data` volume is first created. For an existing volume run `ALTER USER postgres PASSWORD '...'` or recreate it (`docker compose down -v`).
+- The backend production build is one esbuild bundle (`npm run build --workspace=@tk/backend`; build `@tk/shared` first for type-checking).
+- Access tokens must carry `type: access`. Old sessions are refreshed by the REST client; the WebSocket needs a page reload.
+
+## Known issues
+
+- `POST /api/v1/cards/craft` adds any card for free and ignores `cardId` in its ownership lookup (business-logic stub).
+- `/cards/collection/:userId` and `/users/stats/:userId` are public.
+- `ON_DEATH` abilities are not queued yet.
+- The WebSocket token is passed in the query string (visible in proxy logs).
+- `npm audit` reports vulnerabilities that need major upgrades (Fastify 5, zod 4, drizzle).
 
 ## Troubleshooting
 

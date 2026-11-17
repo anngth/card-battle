@@ -218,7 +218,12 @@ export class BattleManager {
           );
         }
       }
-      // Release memory of the (abandoned) battle.
+      // Persist the result (the leaver loses), then release memory.
+      if (battle && battle.status === BattleStatus.ABANDONED) {
+        this.saveBattleResult(battle).catch((err) =>
+          this.fastify.log.error(err),
+        );
+      }
       this.finalizeBattle(connection.battleId);
     }
 
@@ -285,6 +290,15 @@ export class BattleManager {
       return;
     }
 
+    // Drop queue entries whose socket is gone, so we never pair with a ghost.
+    for (const [id, entry] of this.waitingQueue) {
+      if (
+        entry.connection.socket.readyState !== 1 ||
+        this.connections.get(id) !== entry.connection
+      ) {
+        this.waitingQueue.delete(id);
+      }
+    }
     const waitingEntry = Array.from(this.waitingQueue.values())[0];
 
     if (waitingEntry && waitingEntry.userId !== connection.userId) {
@@ -292,16 +306,29 @@ export class BattleManager {
       // Claim the waiting entry synchronously so two concurrent queuers
       // cannot both pair with it.
       this.waitingQueue.delete(waitingEntry.userId);
-      const battle = await this.createBattle(
-        battleId,
-        waitingEntry.userId,
-        connection.userId,
-        waitingEntry.deckId,
-        deckId,
-      );
+      let battle: BattleState;
+      try {
+        battle = await this.createBattle(
+          battleId,
+          waitingEntry.userId,
+          connection.userId,
+          waitingEntry.deckId,
+          deckId,
+        );
+      } catch (err) {
+        this.fastify.log.error(err);
+        const msg = JSON.stringify({
+          type: "error",
+          code: "matchmaking_failed",
+          message: "Could not start the battle, please queue again",
+        });
+        for (const c of [waitingEntry.connection, connection]) {
+          if (c.socket.readyState === 1) c.socket.send(msg);
+        }
+        return;
+      }
 
       this.battles.set(battleId, battle);
-      this.waitingQueue.delete(waitingEntry.userId);
 
       waitingEntry.connection.battleId = battleId;
       connection.battleId = battleId;
@@ -471,6 +498,17 @@ export class BattleManager {
       return;
     }
 
+    if (battle.status !== BattleStatus.IN_PROGRESS) {
+      connection.socket.send(
+        JSON.stringify({
+          type: "error",
+          code: "battle_ended",
+          message: "This battle has already ended",
+        }),
+      );
+      return;
+    }
+
     const isPlayer1 = battle.player1.userId === connection.userId;
     const isCurrentPlayer =
       (battle.currentTurn === 1 && isPlayer1) ||
@@ -513,7 +551,7 @@ export class BattleManager {
       }
     }
 
-    if (battle.status === BattleStatus.COMPLETED) {
+    if ((battle.status as BattleStatus) === BattleStatus.COMPLETED) {
       this.broadcastToBattle(battleId, {
         type: "battle_end",
         battle,
