@@ -1,0 +1,53 @@
+import { config as dotenvConfig } from "dotenv";
+
+dotenvConfig();
+
+const DEFAULT_JWT_SECRET = "dev-secret-change-in-production";
+
+function getJwtSecret(): string {
+  const secret = process.env.JWT_SECRET || DEFAULT_JWT_SECRET;
+
+  // Validate JWT secret in production
+  if (process.env.NODE_ENV === "production" && secret === DEFAULT_JWT_SECRET) {
+    throw new Error(
+      "JWT_SECRET must be set in production environment. Please set a strong, unique secret."
+    );
+  }
+
+  return secret;
+}
+
+export const config = {
+  env: process.env.NODE_ENV || "development",
+  host: process.env.HOST || "0.0.0.0",
+  port: parseInt(process.env.PORT || "3000", 10),
+
+  // JWT
+  jwtSecret: getJwtSecret(),
+  jwtExpiry: process.env.JWT_EXPIRY || "15m",
+  refreshTokenExpiry: process.env.REFRESH_TOKEN_EXPIRY || "7d",
+
+  // Database
+  database: {
+    host: process.env.DB_HOST || "localhost",
+    port: parseInt(process.env.DB_PORT || "5432", 10),
+    database: process.env.DB_NAME || "three_kingdoms",
+    user: process.env.DB_USER || "postgres",
+    password: process.env.DB_PASSWORD || "postgres",
+    max: parseInt(process.env.DB_POOL_SIZE || "20", 10),
+  },
+
+  // CORS
+  corsOrigins: process.env.CORS_ORIGINS?.split(",") || [
+    "http://localhost:5173",
+  ],
+
+  // Game Config
+  game: {
+    maxHandSize: 7,
+    maxBoardSize: 7,
+    turnTimeSeconds: 120,
+    initialHealth: 30,
+    maxEnergy: 10,
+  },
+} as const;

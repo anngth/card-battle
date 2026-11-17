@@ -1,0 +1,85 @@
+import Fastify from "fastify";
+import cors from "@fastify/cors";
+import jwt from "@fastify/jwt";
+import websocket from "@fastify/websocket";
+import rateLimit from "@fastify/rate-limit";
+import { config } from "./config";
+import { authRoutes } from "./routes/auth";
+import { cardRoutes } from "./routes/cards";
+import { deckRoutes } from "./routes/decks";
+import { battleRoutes } from "./routes/battles";
+import { userRoutes } from "./routes/users";
+import { initDatabase } from "./db/init";
+import { BattleManager } from "./services/BattleManager";
+
+const fastify = Fastify({
+  logger: {
+    level: config.env === "development" ? "debug" : "info",
+  },
+});
+
+// Register plugins
+await fastify.register(cors, {
+  origin: config.corsOrigins,
+  credentials: true,
+});
+
+await fastify.register(jwt, {
+  secret: config.jwtSecret,
+});
+
+await fastify.register(websocket);
+
+// Rate limiting - 100 requests per minute per IP
+await fastify.register(rateLimit, {
+  max: 100,
+  timeWindow: "1 minute",
+  errorResponseBuilder: () => ({
+    statusCode: 429,
+    error: "Too Many Requests",
+    message: "Rate limit exceeded. Please try again later.",
+  }),
+});
+
+// Health check
+fastify.get("/health", async () => {
+  return { status: "ok", timestamp: Date.now() };
+});
+
+// Register routes
+await fastify.register(authRoutes, { prefix: "/api/v1/auth" });
+await fastify.register(userRoutes, { prefix: "/api/v1/users" });
+await fastify.register(cardRoutes, { prefix: "/api/v1/cards" });
+await fastify.register(deckRoutes, { prefix: "/api/v1/decks" });
+await fastify.register(battleRoutes, { prefix: "/api/v1/battles" });
+
+// Initialize Battle Manager (WebSocket handler)
+const battleManager = new BattleManager(fastify);
+
+// Start server
+async function start() {
+  try {
+    // Initialize database
+    await initDatabase();
+
+    // Start listening
+    await fastify.listen({
+      port: config.port,
+      host: config.host,
+    });
+
+    console.log(`🚀 Server running on http://${config.host}:${config.port}`);
+    console.log(`📊 Environment: ${config.env}`);
+  } catch (err) {
+    fastify.log.error(err);
+    process.exit(1);
+  }
+}
+
+start();
+
+// Graceful shutdown
+process.on("SIGTERM", async () => {
+  await fastify.close();
+  process.exit(0);
+});

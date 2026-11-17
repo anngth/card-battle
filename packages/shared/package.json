@@ -1,0 +1,24 @@
+{
+  "name": "@tk/shared",
+  "version": "1.0.0",
+  "description": "Shared types and utilities for Three Kingdoms Conquest",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}
