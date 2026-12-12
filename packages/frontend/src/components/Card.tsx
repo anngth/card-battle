@@ -1,9 +1,9 @@
 import {
   Card as CardType,
   Faction,
-  CardType as CardTypeEnum,
   CardRarity,
 } from "@tk/shared";
+import CardArt from "./CardArt";
 
 interface CardProps {
   card: CardType;
@@ -46,17 +46,9 @@ const rarityColors: Record<CardRarity, string> = {
   [CardRarity.LEGENDARY]: "text-orange-400",
 };
 
-const typeIcons: Record<CardTypeEnum, string> = {
-  [CardTypeEnum.GENERAL]: "👑",
-  [CardTypeEnum.SOLDIER]: "⚔️",
-  [CardTypeEnum.STRATAGEM]: "📜",
-  [CardTypeEnum.EQUIPMENT]: "🛡️",
-};
-
 export default function Card({ card, onClick, selected, disabled }: CardProps) {
   const colors = factionColors[card.faction];
   const rarityColor = rarityColors[card.rarity];
-  const typeIcon = typeIcons[card.type];
 
   // Get description from first ability or flavor text
   const description =
@@ -75,8 +67,8 @@ export default function Card({ card, onClick, selected, disabled }: CardProps) {
       onClick={disabled ? undefined : onClick}
     >
       {/* Header */}
-      <div className="flex justify-between items-start mb-2">
-        <div className="flex-1">
+      <div className="mb-2 flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
           <h3 className="font-bold text-white text-sm truncate">{card.name}</h3>
           <p className={`text-xs ${rarityColor}`}>{card.rarity}</p>
         </div>
@@ -88,12 +80,7 @@ export default function Card({ card, onClick, selected, disabled }: CardProps) {
         </div>
       </div>
 
-      {/* Image placeholder */}
-      <div
-        className={`w-full h-24 rounded mb-2 flex items-center justify-center ${colors.bg} border ${colors.border}`}
-      >
-        <span className="text-4xl opacity-50">{typeIcon}</span>
-      </div>
+      <CardArt card={card} className={`mb-2 block aspect-[8/5] w-full rounded border ${colors.border}`} />
 
       {/* Type */}
       <div className={`text-xs ${colors.text} mb-1`}>

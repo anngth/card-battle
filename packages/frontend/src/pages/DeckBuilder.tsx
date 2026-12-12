@@ -4,6 +4,7 @@ import type { Card as CardType, Deck } from "@tk/shared";
 import { Faction } from "@tk/shared";
 import { apiClient, getCollection, getDecks } from "../api/client";
 import { useAuthStore } from "../store/auth";
+import CardArt from "../components/CardArt";
 
 export default function DeckBuilder() {
   const queryClient = useQueryClient();
@@ -264,7 +265,8 @@ export default function DeckBuilder() {
                     key={`${card.id}-${index}`}
                     className="flex items-center gap-2 bg-gray-700 p-2 rounded"
                   >
-                    <div className="flex-1 text-sm">
+                    <CardArt card={card} className="block aspect-[8/5] w-12 flex-none rounded" />
+                    <div className="min-w-0 flex-1 text-sm">
                       <div className="font-bold text-white">{card.name}</div>
                       <div className="text-gray-400 text-xs">
                         {card.type} • Cost: {card.energyCost}
@@ -298,8 +300,9 @@ export default function DeckBuilder() {
                   card.abilities[0]?.description || card.flavorText || "";
                 return (
                   <div key={card.id} className="bg-gray-700 p-3 rounded">
-                    <div className="flex justify-between items-start mb-2">
-                      <div className="flex-1">
+                    <div className="mb-2 flex items-start justify-between gap-2">
+                      <CardArt card={card} className="block aspect-[8/5] w-14 flex-none rounded" />
+                      <div className="min-w-0 flex-1">
                         <div className="font-bold text-white text-sm">
                           {card.name}
                         </div>

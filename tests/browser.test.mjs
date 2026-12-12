@@ -37,8 +37,9 @@ test("two new players can register, save decks and complete a ranked match", { t
   const active = await first.getByText("YOUR TURN", { exact: true }).isVisible() ? first : second;
   const waiting = active === first ? second : first;
   await active.getByRole("heading", { name: "Frontier Scout", exact: true }).first().click();
-  await active.getByRole("group", { name: "Your board" })
-    .getByRole("heading", { name: "Frontier Scout", exact: true }).click();
+  const board = active.getByRole("group", { name: "Your board" });
+  await board.getByRole("heading", { name: "Frontier Scout", exact: true }).click();
+  await assertIllustration(active, "frontier-scout", board);
   await active.getByRole("button", { name: "Attack opponent" }).click();
   await waiting.getByText("❤️ 28", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
   await active.getByRole("button", { name: "End Turn" }).click();
@@ -66,6 +67,7 @@ async function runOnboarding(page, origin, username, faction, deckName) {
 
   await page.getByRole("link", { name: "Collection", exact: true }).click();
   await page.getByText("Village Militia", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
+  await assertIllustration(page, "village-militia");
   await page.getByRole("link", { name: "Deck Builder", exact: true }).click();
   await page.getByRole("button", { name: "+ New", exact: true }).click();
   await page.getByLabel("Deck Name").fill(deckName);
@@ -73,6 +75,7 @@ async function runOnboarding(page, origin, username, faction, deckName) {
   await firstCopies.first().waitFor({ state: "visible", timeout: 10000 });
   assert.ok(await firstCopies.count() >= 10);
   const scout = page.getByText("Frontier Scout", { exact: true }).locator("xpath=../..");
+  await assertIllustration(page, "frontier-scout", scout);
   await scout.getByRole("button", { name: "Add (0/2)", exact: true }).click();
   await scout.getByRole("button", { name: "Add (1/2)", exact: true }).click();
   for (let i = 0; i < 9; i++) {
@@ -87,4 +90,10 @@ async function runOnboarding(page, origin, username, faction, deckName) {
   await page.getByText(`${deckName} edited`, { exact: true }).waitFor({ state: "visible", timeout: 10000 });
   await page.reload();
   await page.getByText(`${deckName} edited`, { exact: true }).waitFor({ state: "visible", timeout: 10000 });
+}
+
+async function assertIllustration(page, symbol, context = page) {
+  const art = context.locator(`svg use[href$="#${symbol}"]`).first();
+  const node = await art.elementHandle({ timeout: 10000 });
+  await page.waitForFunction((element) => element.getBBox().width > 0, node, { timeout: 10000 });
 }
