@@ -1,4 +1,4 @@
-import { db } from "./init";
+import { db, type DbLogger } from "./init";
 import { cards } from "./schema";
 import { count } from "drizzle-orm";
 import {
@@ -9,18 +9,20 @@ import {
 } from "@tk/shared";
 import { v4 as uuidv4 } from "uuid";
 
-export async function seedStarterCards() {
-  console.log("📦 Checking for starter cards...");
+export async function seedStarterCards(
+  logger: Pick<DbLogger, "info"> = { info: (msg) => console.log(msg) }
+) {
+  logger.info("Checking for starter cards...");
 
   // Check if cards already exist
   const [result] = await db.select({ count: count() }).from(cards);
 
   if (result.count > 0) {
-    console.log(`✅ ${result.count} cards already exist, skipping seed`);
+    logger.info(`${result.count} cards already exist, skipping seed`);
     return;
   }
 
-  console.log("📦 Inserting starter cards...");
+  logger.info("Inserting starter cards...");
 
   const starterCards = [
     // Wei Generals
@@ -393,5 +395,5 @@ export async function seedStarterCards() {
 
   await db.insert(cards).values(starterCards);
 
-  console.log(`✅ Inserted ${starterCards.length} starter cards`);
+  logger.info(`Inserted ${starterCards.length} starter cards`);
 }

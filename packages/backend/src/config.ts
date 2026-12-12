@@ -27,6 +27,23 @@ function getJwtSecret(): string {
   return secret;
 }
 
+const DEFAULT_DB_PASSWORD = "postgres";
+
+function getDbPassword(): string {
+  const password = process.env.DB_PASSWORD || DEFAULT_DB_PASSWORD;
+
+  if (
+    process.env.NODE_ENV === "production" &&
+    (!process.env.DB_PASSWORD || password === DEFAULT_DB_PASSWORD)
+  ) {
+    throw new Error(
+      "DB_PASSWORD must be set in production and cannot use the default value."
+    );
+  }
+
+  return password;
+}
+
 export const config = {
   env: process.env.NODE_ENV || "development",
   host: process.env.HOST || "0.0.0.0",
@@ -43,7 +60,7 @@ export const config = {
     port: parseInt(process.env.DB_PORT || "5432", 10),
     database: process.env.DB_NAME || "three_kingdoms",
     user: process.env.DB_USER || "postgres",
-    password: process.env.DB_PASSWORD || "postgres",
+    password: getDbPassword(),
     max: parseInt(process.env.DB_POOL_SIZE || "20", 10),
   },
 

@@ -46,6 +46,21 @@ await fastify.register(rateLimit, {
   }),
 });
 
+// Security headers
+fastify.addHook("onSend", async (_request, reply, payload) => {
+  reply.header("X-Content-Type-Options", "nosniff");
+  reply.header("X-Frame-Options", "DENY");
+  reply.header("Referrer-Policy", "no-referrer");
+  reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  if (config.env === "production") {
+    reply.header(
+      "Strict-Transport-Security",
+      "max-age=31536000; includeSubDomains"
+    );
+  }
+  return payload;
+});
+
 // Health check
 fastify.get("/health", async () => {
   return { status: "ok", timestamp: Date.now() };
@@ -65,7 +80,7 @@ new BattleManager(fastify);
 async function start() {
   try {
     // Initialize database
-    await initDatabase();
+    await initDatabase(fastify.log);
 
     // Start listening
     await fastify.listen({
@@ -73,8 +88,8 @@ async function start() {
       host: config.host,
     });
 
-    console.log(`🚀 Server running on http://${config.host}:${config.port}`);
-    console.log(`📊 Environment: ${config.env}`);
+    fastify.log.info(`Server running on http://${config.host}:${config.port}`);
+    fastify.log.info(`Environment: ${config.env}`);
   } catch (err) {
     fastify.log.error(err);
     process.exit(1);

@@ -107,7 +107,17 @@ const createIndexStatements = [
   "CREATE INDEX IF NOT EXISTS idx_battles_created_at ON battles(created_at)",
 ];
 
-export async function initDatabase() {
+export interface DbLogger {
+  info(msg: string): void;
+  error(obj: unknown, msg?: string): void;
+}
+
+const defaultLogger: DbLogger = {
+  info: (msg) => console.log(msg),
+  error: (obj, msg) => console.error(msg ?? "Database error", obj),
+};
+
+export async function initDatabase(logger: DbLogger = defaultLogger) {
   try {
     // Create tables
     for (const statement of createTableStatements) {
@@ -131,13 +141,13 @@ export async function initDatabase() {
       END $$;
     `);
 
-    console.log("✅ Database initialized successfully");
+    logger.info("Database initialized successfully");
 
     // Seed starter cards
     const { seedStarterCards } = await import("./seed");
-    await seedStarterCards();
+    await seedStarterCards(logger);
   } catch (error) {
-    console.error("❌ Database initialization failed:", error);
+    logger.error(error, "Database initialization failed");
     throw error;
   }
 }

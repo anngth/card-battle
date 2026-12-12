@@ -47,3 +47,7 @@ coverage/
 tmp/
 temp/
 *.tsbuildinfo
+
+# Stray compiled artifacts in shared source
+packages/shared/src/**/*.js
+packages/shared/src/**/*.d.ts
