@@ -183,7 +183,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       );
 
       return { accessToken, expiresIn: 900 };
-    } catch (error) {
+    } catch {
       return reply.code(401).send({ error: "Invalid refresh token" });
     }
   });

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
+import { BattleStatus, BattleType, type BattleState } from "@tk/shared";
 
-vi.mock("../db/init", () => ({ db: {}, sql: {} }));
+vi.mock("../db/init", () => ({ db: { transaction: vi.fn().mockResolvedValue(undefined) }, sql: {} }));
 
 import { BattleManager } from "../services/BattleManager";
 
@@ -22,12 +23,28 @@ function conn(userId: string, battleId?: string) {
   };
 }
 
-function battle(id: string) {
+function battle(id: string): BattleState {
+  const player = (userId: string) => ({
+    userId,
+    username: userId,
+    deckId: `deck-${userId}`,
+    health: 30,
+    energy: 1,
+    hand: [],
+    board: [],
+    graveyard: [],
+  });
+
   return {
     id,
-    status: "in_progress",
-    player1: { userId: "a" },
-    player2: { userId: "b" },
+    type: BattleType.RANKED,
+    status: BattleStatus.IN_PROGRESS,
+    player1: player("a"),
+    player2: player("b"),
+    currentTurn: 1,
+    turnNumber: 1,
+    turnTimer: 120,
+    createdAt: new Date(),
   };
 }
 
@@ -49,7 +66,7 @@ describe("BattleManager lifecycle", () => {
     expect(b.battleId).toBeUndefined();
   });
 
-  it("disconnect abandons the battle, notifies the opponent and frees memory", () => {
+  it("disconnect abandons the battle, notifies the opponent and frees memory", async () => {
     const bm = makeManager();
     const a = conn("a", "b1");
     const b = conn("b", "b1");
@@ -57,7 +74,7 @@ describe("BattleManager lifecycle", () => {
     bm.connections.set("b", b);
     bm.battles.set("b1", battle("b1"));
 
-    bm.handleDisconnect(a);
+    await bm.handleDisconnect(a);
 
     expect(bm.battles.size).toBe(0);
     expect(bm.connections.has("a")).toBe(false);

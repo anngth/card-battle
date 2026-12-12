@@ -4,6 +4,7 @@ import { Faction } from "@tk/shared";
 
 describe("Auth Store", () => {
   beforeEach(() => {
+    localStorage.clear();
     // Reset store before each test
     useAuthStore.setState({
       user: null,
@@ -39,7 +40,7 @@ describe("Auth Store", () => {
       expect("token" in state).toBe(false);
     });
 
-    it("should set auth with correct property names", () => {
+    it("restores the persisted session on rehydration", async () => {
       const mockUser: ClientUser = {
         id: "test-id",
         username: "testuser",
@@ -52,6 +53,12 @@ describe("Auth Store", () => {
       useAuthStore
         .getState()
         .setAuth(mockUser, "test-access-token", "test-refresh-token");
+
+      const savedSession = localStorage.getItem("auth-storage");
+      expect(savedSession).not.toBeNull();
+      useAuthStore.getState().logout();
+      localStorage.setItem("auth-storage", savedSession!);
+      await useAuthStore.persist.rehydrate();
 
       const state = useAuthStore.getState();
       expect(state.user).toEqual(mockUser);
@@ -80,6 +87,13 @@ describe("Auth Store", () => {
       expect(state.accessToken).toBeNull();
       expect(state.refreshToken).toBeNull();
       expect(state.isAuthenticated).toBe(false);
+      const saved = JSON.parse(localStorage.getItem("auth-storage") ?? "{}");
+      expect(saved.state).toMatchObject({
+        user: null,
+        accessToken: null,
+        refreshToken: null,
+        isAuthenticated: false,
+      });
     });
   });
 });

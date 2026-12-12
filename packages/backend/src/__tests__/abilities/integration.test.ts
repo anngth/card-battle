@@ -63,7 +63,7 @@ function createCardWithAbility(
   };
 
   return createTestCard({
-    abilities: [fullAbility as any], // Cast to any since Card.abilities expects CardAbility[]
+    abilities: [fullAbility as Card["abilities"][number]],
     ...cardOverrides,
   });
 }
@@ -156,8 +156,7 @@ describe("Ability Integration Tests", () => {
         value: 3,
       });
 
-      const allyCard = createTestCard({ health: 3 });
-      (allyCard as any).maxHealth = 10;
+      const allyCard = createTestCard({ health: 3, maxHealth: 10 });
 
       const battle = createTestBattle([sourceCard, allyCard], []);
 
@@ -292,7 +291,7 @@ describe("Ability Integration Tests", () => {
       const deckCard2 = createTestCard();
 
       const battle = createTestBattle([sourceCard], []);
-      (battle.player1 as any).deck = [deckCard1, deckCard2];
+      Object.assign(battle.player1, { deck: [deckCard1, deckCard2] });
 
       const ability = sourceCard.abilities[0] as AbilityDefinition;
       const result = executor.execute(battle, {

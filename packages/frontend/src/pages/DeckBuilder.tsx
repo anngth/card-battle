@@ -2,32 +2,29 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Card as CardType, Deck } from "@tk/shared";
 import { Faction } from "@tk/shared";
-import { apiClient } from "../api/client";
+import { apiClient, getCollection, getDecks } from "../api/client";
+import { useAuthStore } from "../store/auth";
 
 export default function DeckBuilder() {
   const queryClient = useQueryClient();
+  const user = useAuthStore((state) => state.user);
+  const decksKey = ["decks", user?.id];
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
   const [deckCards, setDeckCards] = useState<string[]>([]);
   const [deckName, setDeckName] = useState("");
   const [deckFaction, setDeckFaction] = useState<Faction>(Faction.WEI);
   const [isCreating, setIsCreating] = useState(false);
 
-  const { data: decks } = useQuery({
-    queryKey: ["decks"],
-    queryFn: async () => {
-      const response = await apiClient.get<Deck[]>("/api/v1/decks");
-      return response.data;
-    },
+  const { data: decks, error: decksError } = useQuery({
+    queryKey: decksKey,
+    queryFn: getDecks,
+    enabled: !!user,
   });
 
-  const { data: collection } = useQuery({
-    queryKey: ["collection"],
-    queryFn: async () => {
-      const response = await apiClient.get<CardType[]>(
-        "/api/v1/cards/collection"
-      );
-      return response.data;
-    },
+  const { data: collection, error: collectionError } = useQuery({
+    queryKey: ["collection", user?.id],
+    queryFn: () => getCollection(user!.id),
+    enabled: !!user,
   });
 
   const createDeckMutation = useMutation({
@@ -40,7 +37,7 @@ export default function DeckBuilder() {
       return response.data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["decks"] });
+      queryClient.invalidateQueries({ queryKey: decksKey });
       setIsCreating(false);
       setDeckName("");
       setDeckCards([]);
@@ -53,13 +50,13 @@ export default function DeckBuilder() {
       data,
     }: {
       id: string;
-      data: { name?: string; cards?: string[] };
+      data: Pick<Deck, "name" | "faction" | "cards">;
     }) => {
       const response = await apiClient.put(`/api/v1/decks/${id}`, data);
       return response.data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["decks"] });
+      queryClient.invalidateQueries({ queryKey: decksKey });
     },
   });
 
@@ -68,7 +65,7 @@ export default function DeckBuilder() {
       await apiClient.delete(`/api/v1/decks/${id}`);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["decks"] });
+      queryClient.invalidateQueries({ queryKey: decksKey });
       setSelectedDeckId(null);
       setDeckCards([]);
     },
@@ -87,7 +84,7 @@ export default function DeckBuilder() {
     setSelectedDeckId(null);
     setDeckCards([]);
     setDeckName("New Deck");
-    setDeckFaction(Faction.WEI);
+    setDeckFaction(user?.faction ?? Faction.WEI);
   };
 
   const handleAddCard = (cardId: string) => {
@@ -126,22 +123,26 @@ export default function DeckBuilder() {
     } else if (selectedDeckId) {
       updateDeckMutation.mutate({
         id: selectedDeckId,
-        data: { name: deckName, cards: deckCards },
+        data: { name: deckName, faction: deckFaction, cards: deckCards },
       });
     }
   };
 
-  const deckCardsList = deckCards
-    .map((cardId) => collection?.find((c) => c.id === cardId))
-    .filter((card): card is CardType => card !== undefined);
+  const deckCardsList = deckCards.flatMap((cardId, index) => {
+    const card: CardType | undefined = collection?.find((entry) => entry.id === cardId);
+    return card ? [{ card, index }] : [];
+  });
 
   const availableCards = collection?.filter(
     (card) => card.faction === deckFaction || card.faction === Faction.NEUTRAL
   );
+  const error = decksError ?? collectionError ?? createDeckMutation.error ??
+    updateDeckMutation.error ?? deleteDeckMutation.error;
 
   return (
     <div className="max-w-7xl mx-auto">
       <h1 className="text-3xl font-bold text-white mb-6">Deck Builder</h1>
+      {error && <p role="alert" className="mb-4 text-red-400">{error.message}</p>}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Deck List */}
@@ -186,10 +187,11 @@ export default function DeckBuilder() {
 
               <div className="space-y-3">
                 <div>
-                  <label className="block text-sm text-gray-400 mb-1">
+                  <label htmlFor="deck-name" className="block text-sm text-gray-400 mb-1">
                     Deck Name
                   </label>
                   <input
+                    id="deck-name"
                     type="text"
                     value={deckName}
                     onChange={(e) => setDeckName(e.target.value)}
@@ -257,7 +259,7 @@ export default function DeckBuilder() {
               </div>
             ) : (
               <div className="space-y-2 max-h-[600px] overflow-y-auto">
-                {deckCardsList.map((card, index) => (
+                {deckCardsList.map(({ card, index }) => (
                   <div
                     key={`${card.id}-${index}`}
                     className="flex items-center gap-2 bg-gray-700 p-2 rounded"
@@ -291,10 +293,9 @@ export default function DeckBuilder() {
             <div className="grid grid-cols-1 gap-3 max-h-[600px] overflow-y-auto">
               {availableCards?.map((card) => {
                 const count = deckCards.filter((id) => id === card.id).length;
+                const maxCopies = Math.min(2, card.quantity);
                 const description =
-                  card.abilities.length > 0
-                    ? card.abilities[0].description
-                    : card.flavorText || "";
+                  card.abilities[0]?.description || card.flavorText || "";
                 return (
                   <div key={card.id} className="bg-gray-700 p-3 rounded">
                     <div className="flex justify-between items-start mb-2">
@@ -308,10 +309,10 @@ export default function DeckBuilder() {
                       </div>
                       <button
                         onClick={() => handleAddCard(card.id)}
-                        disabled={deckCards.length >= 30 || count >= 2}
+                        disabled={deckCards.length >= 30 || count >= maxCopies}
                         className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 text-white px-3 py-1 rounded text-xs"
                       >
-                        Add ({count}/2)
+                        Add ({count}/{maxCopies})
                       </button>
                     </div>
                     <p className="text-xs text-gray-400">{description}</p>

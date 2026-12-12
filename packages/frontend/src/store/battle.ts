@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type {
-  BattleState,
+  BattleView,
   AbilityResult,
   AppliedEffect,
   Card,
@@ -13,7 +13,7 @@ interface PendingAbility {
 }
 
 interface BattleStore {
-  battleState: BattleState | null;
+  battleState: BattleView | null;
   isSearching: boolean;
   selectedDeckId: string | null;
   wsConnection: WebSocket | null;
@@ -21,7 +21,7 @@ interface BattleStore {
   lastAbilityResult: AbilityResult | null;
   currentEffect: AppliedEffect | null;
 
-  setBattleState: (state: BattleState | null) => void;
+  setBattleState: (state: BattleView | null) => void;
   setSearching: (searching: boolean) => void;
   setSelectedDeck: (deckId: string | null) => void;
   setWsConnection: (ws: WebSocket | null) => void;

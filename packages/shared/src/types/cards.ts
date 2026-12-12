@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ActiveEffect } from './abilities';
 
 // Factions
 export enum Faction {
@@ -50,6 +51,8 @@ export interface Card {
   imageUrl?: string;
   flavorText?: string;
   era: 'Early' | 'Mid' | 'Late';
+  activeEffects?: ActiveEffect[];
+  maxHealth?: number;
 }
 
 // Zod Schemas for validation

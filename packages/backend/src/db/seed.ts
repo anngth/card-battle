@@ -1,6 +1,6 @@
 import { db, type DbLogger } from "./init";
-import { cards } from "./schema";
-import { count } from "drizzle-orm";
+import { cards, userCards, users } from "./schema";
+import { count, inArray, sql } from "drizzle-orm";
 import {
   AbilityTrigger,
   AbilityTarget,
@@ -19,9 +19,49 @@ export async function seedStarterCards(
 
   if (result.count > 0) {
     logger.info(`${result.count} cards already exist, skipping seed`);
-    return;
+  } else {
+    await seedFactionCards(logger);
   }
 
+  await seedNeutralStarterCards();
+}
+
+async function seedNeutralStarterCards() {
+  const neutralCards = [
+    { id: "680e5240-bfd9-4197-b687-7ceed76b1cd0", name: "Village Militia", energyCost: 1, attack: 1, defense: 1, health: 2 },
+    { id: "242022e9-9c8d-43fa-8bd1-ef35ca7ca597", name: "Frontier Scout", energyCost: 1, attack: 2, defense: 0, health: 1 },
+    { id: "6836a30a-0f41-4ffb-8c5c-21ffd2dbb3ce", name: "River Guards", energyCost: 2, attack: 2, defense: 1, health: 3 },
+    { id: "913967ca-c50b-4ac5-805b-adcbdc84fee4", name: "Mountain Archers", energyCost: 2, attack: 3, defense: 0, health: 2 },
+    { id: "5bca4586-a48c-4532-9b81-33e38f16e059", name: "Caravan Escort", energyCost: 3, attack: 3, defense: 2, health: 4 },
+  ];
+
+  await db.transaction(async (tx) => {
+    const added = await tx
+      .insert(cards)
+      .values(neutralCards.map((card) => ({
+        ...card,
+        type: "Soldier",
+        faction: "Neutral",
+        rarity: "Common",
+        morale: 5,
+        era: "Early",
+      })))
+      .onConflictDoNothing({ target: cards.id })
+      .returning({ id: cards.id });
+    if (added.length === 0) return;
+
+    // Grant the new starters to existing accounts in the same transaction.
+    await tx.execute(sql`
+      INSERT INTO ${userCards} (user_id, card_id, quantity)
+      SELECT ${users.id}, ${cards.id}, 2
+      FROM ${users} CROSS JOIN ${cards}
+      WHERE ${inArray(cards.id, added.map(({ id }) => id))}
+      ON CONFLICT (user_id, card_id) DO NOTHING
+    `);
+  });
+}
+
+async function seedFactionCards(logger: Pick<DbLogger, "info">) {
   logger.info("Inserting starter cards...");
 
   const starterCards = [

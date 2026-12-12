@@ -20,8 +20,8 @@ export default function Login() {
       const response = await api.login(email, password);
       setAuth(response.user, response.accessToken, response.refreshToken);
       navigate("/");
-    } catch (err: any) {
-      setError(err.message || "Login failed");
+    } catch (err) {
+      setError((err instanceof Error && err.message) || "Login failed");
     } finally {
       setLoading(false);
     }

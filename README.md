@@ -4,6 +4,8 @@ Web-based card battle RPG set in the Three Kingdoms period. Strategic multiplaye
 
 ## Quick Start
 
+Install Node.js 24 and PostgreSQL. The repository's `.nvmrc` selects Node 24.
+
 ```bash
 # 1. Configure PostgreSQL and JWT
 cp packages/backend/.env.example packages/backend/.env
@@ -39,11 +41,11 @@ packages/
 ## Features
 
 - **Factions**: Wei (Blue), Shu (Red), Wu (Green)
-- **Card Types**: Officers, Tactics, Events
+- **Card Types**: Generals, Soldiers, Stratagems, Equipment
 - **Abilities**: ON_PLAY, ON_ATTACK, ON_DEATH, BUFF, DEBUFF, HEAL, DAMAGE
 - **Deck Building**: 20-30 cards, faction-specific
 - **Real-time PvP**: WebSocket battles
-- **Progression**: Rating, leaderboard, stats
+- **Battle Results**: History, leaderboard, win and loss stats
 
 ## Game Flow
 
@@ -51,7 +53,7 @@ packages/
 2. Build deck (20-30 cards)
 3. Queue for battle
 4. Turn-based combat (energy system)
-5. Win → Gain rating
+5. Finish the battle → Record the result
 
 ## Commands
 
@@ -60,6 +62,8 @@ npm run dev           # Start both servers
 npm run build         # Production build
 npm test              # Run tests
 ```
+
+See the [test plan](TEST_PLAN.md) for PostgreSQL integration tests and release checks.
 
 ## Environment Variables
 
@@ -92,7 +96,6 @@ docker compose up -d --build   # web :80, API 127.0.0.1:3000, Postgres 127.0.0.1
 - `POST /api/v1/cards/craft` currently returns `501 Not Implemented` until a crafting resource system is added.
 - `/cards/collection/:userId` and `/users/stats/:userId` are public.
 - `ON_DEATH` abilities are not queued yet.
-- `npm audit --omit=dev` currently reports 6 high-severity advisories in `ws` / `engine.io` (via `@fastify/websocket` and `socket.io`), plus 2 dev-only advisories.
 
 ## Troubleshooting
 

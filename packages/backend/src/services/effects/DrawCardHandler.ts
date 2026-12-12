@@ -6,7 +6,7 @@
  */
 
 import { AbilityContext, AbilityEffect, Target, GAME_CONFIG } from "@tk/shared";
-import { BattleState } from "@tk/shared";
+import type { BattlePlayer, BattleState, Card } from "@tk/shared";
 import { EffectHandler, EffectHandlerResult, findPlayer } from "./types";
 
 export class DrawCardHandler implements EffectHandler {
@@ -28,22 +28,12 @@ export class DrawCardHandler implements EffectHandler {
     }
 
     const cardsToDraw = context.ability.value;
+    const deck = (player as BattlePlayer & { deck?: Card[] }).deck;
     let cardsDrawn = 0;
     let cardsDiscarded = 0;
 
     for (let i = 0; i < cardsToDraw; i++) {
-      // Check if deck has cards
-      if (player.hand.length === 0 && (player as any).deck?.length === 0) {
-        break;
-      }
-
-      // Get card from deck (assuming deck is stored somewhere)
-      const deck = (player as any).deck;
-      if (!deck || deck.length === 0) {
-        break;
-      }
-
-      const drawnCard = deck.shift();
+      const drawnCard = deck?.shift();
       if (!drawnCard) break;
 
       // Check hand size

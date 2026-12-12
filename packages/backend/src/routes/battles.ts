@@ -3,6 +3,8 @@ import { db } from "../db/init";
 import { battles, decks, users } from "../db/schema";
 import { eq, or, and, desc } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import type { BattleState } from "@tk/shared";
+import { toBattleView } from "../services/battleView";
 
 export const battleRoutes: FastifyPluginAsync = async (fastify) => {
   // Get user's battle history
@@ -65,7 +67,8 @@ export const battleRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.code(404).send({ error: "Battle not found" });
       }
 
-      return { battle };
+      const battleData = battle.battleData as BattleState | null;
+      return { battle: { ...battle, battleData: battleData && toBattleView(battleData, userId) } };
     } catch (error) {
       fastify.log.error(error);
       return reply.code(500).send({ error: "Failed to fetch battle" });

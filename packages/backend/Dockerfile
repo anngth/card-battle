@@ -1,4 +1,4 @@
-FROM node:22-alpine AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 
@@ -20,7 +20,7 @@ RUN npm run build --workspace=@tk/shared
 RUN npm run build --workspace=@tk/backend
 
 # Production dependencies only (no devDependencies)
-FROM node:22-alpine AS deps
+FROM node:24-alpine AS deps
 
 WORKDIR /app
 
@@ -31,7 +31,7 @@ COPY packages/backend/package*.json ./packages/backend/
 RUN npm ci --omit=dev --workspace=@tk/backend
 
 # Production image
-FROM node:22-alpine
+FROM node:24-alpine
 
 WORKDIR /app
 

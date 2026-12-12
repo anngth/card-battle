@@ -78,7 +78,7 @@ export function getOpponent(
 export function getMaxHealth(card: Card): number {
   // In battle, cards may have a maxHealth property
   // Otherwise use the base health value
-  return (card as any).maxHealth ?? card.health;
+  return card.maxHealth ?? card.health;
 }
 
 /**

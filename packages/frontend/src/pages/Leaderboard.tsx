@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
 
 interface LeaderboardEntry {
-  userId: string;
+  id: string;
   username: string;
   faction: string;
   rating: number;
@@ -15,10 +15,10 @@ export default function Leaderboard() {
   const { data: leaderboard, isLoading } = useQuery({
     queryKey: ["leaderboard"],
     queryFn: async () => {
-      const response = await apiClient.get<LeaderboardEntry[]>(
+      const response = await apiClient.get<{ leaderboard: LeaderboardEntry[] }>(
         "/api/v1/users/leaderboard"
       );
-      return response.data;
+      return response.data.leaderboard;
     },
   });
 
@@ -99,7 +99,7 @@ export default function Leaderboard() {
 
                   return (
                     <tr
-                      key={entry.userId}
+                      key={entry.id}
                       className="hover:bg-gray-700/50 transition"
                     >
                       <td className="px-6 py-4 whitespace-nowrap">

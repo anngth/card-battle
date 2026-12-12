@@ -1,20 +1,19 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { Card as CardType } from "@tk/shared";
-import { Faction } from "@tk/shared";
+import { CardType, Faction } from "@tk/shared";
 import Card from "../components/Card";
-import { apiClient } from "../api/client";
+import { getCollection } from "../api/client";
+import { useAuthStore } from "../store/auth";
 
 export default function Collection() {
+  const user = useAuthStore((state) => state.user);
   const [filterFaction, setFilterFaction] = useState<Faction | "ALL">("ALL");
   const [filterType, setFilterType] = useState<string>("ALL");
 
-  const { data: collection, isLoading } = useQuery({
-    queryKey: ["collection"],
-    queryFn: async () => {
-      const response = await apiClient.get("/api/cards/collection");
-      return response.data as CardType[];
-    },
+  const { data: collection, isLoading, error } = useQuery({
+    queryKey: ["collection", user?.id],
+    queryFn: () => getCollection(user!.id),
+    enabled: !!user,
   });
 
   const filteredCards = collection?.filter((card) => {
@@ -41,10 +40,7 @@ export default function Collection() {
               className="bg-gray-700 text-white rounded px-3 py-2 border border-gray-600"
             >
               <option value="ALL">All Factions</option>
-              <option value="WEI">Wei</option>
-              <option value="SHU">Shu</option>
-              <option value="WU">Wu</option>
-              <option value="NEUTRAL">Neutral</option>
+              {Object.values(Faction).map((faction) => <option key={faction}>{faction}</option>)}
             </select>
           </div>
 
@@ -57,9 +53,7 @@ export default function Collection() {
               className="bg-gray-700 text-white rounded px-3 py-2 border border-gray-600"
             >
               <option value="ALL">All Types</option>
-              <option value="OFFICER">Officer</option>
-              <option value="TACTIC">Tactic</option>
-              <option value="EVENT">Event</option>
+              {Object.values(CardType).map((type) => <option key={type}>{type}</option>)}
             </select>
           </div>
 
@@ -83,8 +77,8 @@ export default function Collection() {
         </div>
       )}
 
-      {/* Empty State */}
-      {!isLoading && (!filteredCards || filteredCards.length === 0) && (
+      {error && <p role="alert" className="text-red-400">{error.message}</p>}
+      {!isLoading && !error && (!filteredCards || filteredCards.length === 0) && (
         <div className="text-center py-12">
           <div className="text-6xl mb-4">📦</div>
           <h2 className="text-2xl font-bold text-gray-400 mb-2">

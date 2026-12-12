@@ -48,14 +48,11 @@ export class BuffHandler implements EffectHandler {
       effect: effect,
       value: value,
       remainingDuration: duration,
-      appliedAt: (battle as any).turnNumber ?? 1,
+      appliedAt: battle.turnNumber ?? 1,
       stackBehavior: stackBehavior,
     };
 
-    // Initialize activeEffects array if needed
-    if (!(card as any).activeEffects) {
-      (card as any).activeEffects = [];
-    }
+    const activeEffects = (card.activeEffects ??= []);
 
     // Apply stat change based on effect type
     let statType: "attack" | "defense";
@@ -92,7 +89,7 @@ export class BuffHandler implements EffectHandler {
     }
 
     // Add active effect to card
-    (card as any).activeEffects.push(activeEffect);
+    activeEffects.push(activeEffect);
 
     effects.push({
       targetId: target.id,

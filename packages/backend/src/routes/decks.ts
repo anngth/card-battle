@@ -1,8 +1,28 @@
 import { FastifyPluginAsync } from "fastify";
-import { DeckSchema } from "@tk/shared";
+import { DeckSchema, Faction, GAME_CONFIG } from "@tk/shared";
 import { db } from "../db/init";
-import { decks, userCards } from "../db/schema";
+import { cards, decks, userCards } from "../db/schema";
 import { eq, and, inArray, desc } from "drizzle-orm";
+
+async function validateDeckCards(userId: string, faction: Faction, cardIds: string[]) {
+  const owned = await db
+    .select({ cardId: userCards.cardId, quantity: userCards.quantity, faction: cards.faction })
+    .from(userCards)
+    .innerJoin(cards, eq(cards.id, userCards.cardId))
+    .where(and(eq(userCards.userId, userId), inArray(userCards.cardId, cardIds)));
+  const inventory = new Map(owned.map((card) => [card.cardId, card]));
+  const counts = new Map<string, number>();
+  for (const id of cardIds) counts.set(id, (counts.get(id) ?? 0) + 1);
+
+  return [...counts].every(([id, count]) => {
+    const card = inventory.get(id);
+    return card &&
+      (card.faction === faction || card.faction === Faction.NEUTRAL) &&
+      count <= Math.min(card.quantity ?? 0, GAME_CONFIG.MAX_CARD_COPIES);
+  });
+}
+
+const invalidCards = { error: "Use owned cards from your deck's faction or Neutral, with up to two copies per card" };
 
 export const deckRoutes: FastifyPluginAsync = async (fastify) => {
   // Get user's decks
@@ -54,24 +74,8 @@ export const deckRoutes: FastifyPluginAsync = async (fastify) => {
 
       const body = DeckSchema.parse({ ...reqBody, userId });
 
-      // Validate card ownership
-      const ownedCards = await db
-        .select({ cardId: userCards.cardId })
-        .from(userCards)
-        .where(
-          and(
-            eq(userCards.userId, userId),
-            inArray(userCards.cardId, body.cards)
-          )
-        );
-
-      const ownedCardIds = new Set(ownedCards.map((c) => c.cardId));
-      const allOwned = body.cards.every((cardId) => ownedCardIds.has(cardId));
-
-      if (!allOwned) {
-        return reply
-          .code(400)
-          .send({ error: "You do not own all selected cards" });
+      if (!(await validateDeckCards(userId, body.faction, body.cards))) {
+        return reply.code(400).send(invalidCards);
       }
 
       const [deck] = await db
@@ -109,6 +113,10 @@ export const deckRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.code(404).send({ error: "Deck not found" });
       }
 
+      if (!(await validateDeckCards(userId, body.faction, body.cards))) {
+        return reply.code(400).send(invalidCards);
+      }
+
       const [deck] = await db
         .update(decks)
         .set({
@@ -117,9 +125,10 @@ export const deckRoutes: FastifyPluginAsync = async (fastify) => {
           cards: body.cards,
           lastModified: new Date(),
         })
-        .where(eq(decks.id, id))
+        .where(and(eq(decks.id, id), eq(decks.userId, userId)))
         .returning();
 
+      if (!deck) return reply.code(404).send({ error: "Deck not found" });
       return { deck };
     } catch (error) {
       fastify.log.error(error);

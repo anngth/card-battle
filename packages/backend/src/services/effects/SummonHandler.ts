@@ -5,7 +5,7 @@
  * **Validates: Requirements 5.3, 5.4**
  */
 
-import { AbilityContext, AbilityEffect, Target, GAME_CONFIG } from "@tk/shared";
+import { AbilityContext, AbilityEffect, CardRarity, CardType, Faction, Target, GAME_CONFIG } from "@tk/shared";
 import { BattleState, Card } from "@tk/shared";
 import { EffectHandler, EffectHandlerResult, findPlayer } from "./types";
 import { v4 as uuidv4 } from "uuid";
@@ -41,9 +41,9 @@ export class SummonHandler implements EffectHandler {
     const summonedCard: Card = {
       id: uuidv4(),
       name: "Summoned Unit",
-      type: "Soldier" as any,
-      faction: "Neutral" as any,
-      rarity: "Common" as any,
+      type: CardType.SOLDIER,
+      faction: Faction.NEUTRAL,
+      rarity: CardRarity.COMMON,
       energyCost: 0,
       attack: context.ability.value,
       defense: 1,

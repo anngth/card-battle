@@ -18,10 +18,10 @@ export default function Profile() {
   const { data: stats, isLoading } = useQuery({
     queryKey: ["stats", user?.id],
     queryFn: async () => {
-      const response = await apiClient.get<UserStats>(
-        `/api/v1/users/${user?.id}/stats`
+      const response = await apiClient.get<{ stats: UserStats }>(
+        `/api/v1/users/stats/${user?.id}`
       );
-      return response.data;
+      return response.data.stats;
     },
     enabled: !!user?.id,
   });

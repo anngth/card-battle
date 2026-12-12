@@ -58,6 +58,7 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
           faction: users.faction,
           wins: userStats.wins,
           losses: userStats.losses,
+          totalBattles: userStats.totalBattles,
           winRate: userStats.winRate,
         })
         .from(users)

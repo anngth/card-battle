@@ -41,6 +41,16 @@ export interface BattleState {
   endedAt?: Date;
 }
 
+export interface BattlePlayerView extends Omit<BattlePlayer, "deckId" | "hand"> {
+  handCount: number;
+  hand?: Card[];
+}
+
+export interface BattleView extends Omit<BattleState, "player1" | "player2"> {
+  player1: BattlePlayerView;
+  player2: BattlePlayerView;
+}
+
 export enum BattleAction {
   PLAY_CARD = 'play_card',
   ATTACK = 'attack',

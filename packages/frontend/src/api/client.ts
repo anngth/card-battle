@@ -1,4 +1,5 @@
 import { useAuthStore, ClientUser } from "../store/auth";
+import type { Card, Deck, UserCard } from "@tk/shared";
 
 const API_BASE = "";
 
@@ -93,6 +94,20 @@ export const apiClient = {
     return request<T>(url, { method: "DELETE" });
   },
 };
+
+export type CollectionCard = Card & Pick<UserCard, "quantity">;
+
+export async function getCollection(userId: string): Promise<CollectionCard[]> {
+  const { data } = await apiClient.get<{ collection: CollectionCard[] }>(
+    `/api/v1/cards/collection/${encodeURIComponent(userId)}`
+  );
+  return data.collection;
+}
+
+export async function getDecks(): Promise<Deck[]> {
+  const { data } = await apiClient.get<{ decks: Deck[] }>("/api/v1/decks");
+  return data.decks;
+}
 
 // Auth API helpers
 interface AuthResponse {

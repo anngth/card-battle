@@ -1,34 +1,31 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type {
-  Deck,
-  BattleState,
-  BattlePlayer,
+  BattleView,
+  BattlePlayerView,
   PlayCardAction,
   AttackAction,
   EndTurnAction,
 } from "@tk/shared";
 import { BattleAction } from "@tk/shared";
 import Card from "../components/Card";
-import { apiClient } from "../api/client";
+import { getDecks } from "../api/client";
 import { useAuthStore } from "../store/auth";
 
 export default function Battle() {
   const user = useAuthStore((state) => state.user);
   const [selectedDeckId, setSelectedDeckId] = useState<string>("");
   const [isSearching, setIsSearching] = useState(false);
-  const [battleState, setBattleState] = useState<BattleState | null>(null);
+  const [battleState, setBattleState] = useState<BattleView | null>(null);
   const [selectedCardIndex, setSelectedCardIndex] = useState<number | null>(
     null
   );
   const wsRef = useRef<WebSocket | null>(null);
 
-  const { data: decks } = useQuery({
-    queryKey: ["decks"],
-    queryFn: async () => {
-      const response = await apiClient.get<Deck[]>("/api/v1/decks");
-      return response.data;
-    },
+  const { data: decks, error: decksError } = useQuery({
+    queryKey: ["decks", user?.id],
+    queryFn: getDecks,
+    enabled: !!user,
   });
 
   useEffect(() => {
@@ -52,7 +49,6 @@ export default function Battle() {
 
     ws.onmessage = (event) => {
       const message = JSON.parse(event.data);
-      console.log("Received:", message);
 
       switch (message.type) {
         case "authenticated":
@@ -88,8 +84,7 @@ export default function Battle() {
     };
 
     ws.onclose = () => {
-      console.log("WebSocket closed");
-      setIsSearching(false);
+      if (wsRef.current === ws) setIsSearching(false);
     };
 
     wsRef.current = ws;
@@ -119,16 +114,8 @@ export default function Battle() {
 
   const handleCancelSearch = () => {
     setIsSearching(false);
-    if (wsRef.current) {
-      wsRef.current.send(
-        JSON.stringify({
-          type: "leave",
-          payload: { userId: user?.id },
-        })
-      );
-      wsRef.current.close();
-      wsRef.current = null;
-    }
+    wsRef.current?.close();
+    wsRef.current = null;
   };
 
   const handlePlayCard = (cardId: string, position: number) => {
@@ -182,14 +169,14 @@ export default function Battle() {
   };
 
   // Correctly access player states using player1/player2
-  const getMyState = (): BattlePlayer | undefined => {
+  const getMyState = (): BattlePlayerView | undefined => {
     if (!battleState || !user) return undefined;
     return battleState.player1.userId === user.id
       ? battleState.player1
       : battleState.player2;
   };
 
-  const getOpponentState = (): BattlePlayer | undefined => {
+  const getOpponentState = (): BattlePlayerView | undefined => {
     if (!battleState || !user) return undefined;
     return battleState.player1.userId === user.id
       ? battleState.player2
@@ -209,11 +196,13 @@ export default function Battle() {
   const myState = getMyState();
   const opponentState = getOpponentState();
   const isMyTurn = checkIsMyTurn();
+  const selectedAttacker = selectedCardIndex === null ? undefined : myState?.board[selectedCardIndex];
 
   if (!battleState) {
     return (
       <div className="max-w-4xl mx-auto">
         <h1 className="text-3xl font-bold text-white mb-6">Battle Arena</h1>
+        {decksError && <p role="alert" className="mb-4 text-red-400">{decksError.message}</p>}
 
         {!isSearching ? (
           <div className="bg-gray-800 rounded-lg p-6">
@@ -300,11 +289,20 @@ export default function Battle() {
                 ⚡ {opponentState?.energy}
               </span>
               <span className="text-blue-400">
-                🃏 {opponentState?.hand.length} cards
+                🃏 {opponentState?.handCount} cards
               </span>
             </div>
           </div>
         </div>
+
+        {selectedAttacker && opponentState && battleState.status === "in_progress" && isMyTurn && (
+          <button
+            onClick={() => handleAttack(selectedAttacker.id, opponentState.userId)}
+            className="mb-3 rounded bg-red-700 px-4 py-2 text-white hover:bg-red-600"
+          >
+            Attack opponent
+          </button>
+        )}
 
         {/* Opponent Board */}
         <div className="grid grid-cols-5 gap-2 mb-2">
@@ -347,17 +345,33 @@ export default function Battle() {
               </span>
             </div>
           </div>
-          <button
-            onClick={handleEndTurn}
-            disabled={!isMyTurn}
-            className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 text-white font-bold px-6 py-3 rounded"
-          >
-            End Turn
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={() => {
+                if (wsRef.current?.readyState === WebSocket.OPEN) {
+                  wsRef.current.send(JSON.stringify({
+                    type: "action",
+                    payload: { action: BattleAction.SURRENDER },
+                  }));
+                }
+              }}
+              disabled={battleState.status !== "in_progress"}
+              className="bg-red-700 hover:bg-red-600 disabled:bg-gray-600 text-white px-4 py-3 rounded"
+            >
+              Surrender
+            </button>
+            <button
+              onClick={handleEndTurn}
+              disabled={!isMyTurn || battleState.status !== "in_progress"}
+              className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 text-white font-bold px-6 py-3 rounded"
+            >
+              End Turn
+            </button>
+          </div>
         </div>
 
         {/* My Board */}
-        <div className="grid grid-cols-5 gap-2 mb-4">
+        <div role="group" aria-label="Your board" className="grid grid-cols-5 gap-2 mb-4">
           {myState?.board.map((card, index) =>
             card ? (
               <Card
@@ -379,7 +393,7 @@ export default function Battle() {
         <div>
           <div className="text-sm text-gray-400 mb-2">Your Hand</div>
           <div className="flex gap-2 overflow-x-auto pb-2">
-            {myState?.hand.map((card) => (
+            {myState?.hand?.map((card) => (
               <div key={card.id} className="flex-shrink-0 w-40">
                 <Card
                   card={card}

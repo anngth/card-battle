@@ -56,22 +56,22 @@ function createTestBattleWithDeck(
   const hand = Array.from({ length: handSize }, () => createTestCard());
   const deck = Array.from({ length: deckSize }, () => createTestCard());
   const board = Array.from({ length: boardSize }, () => createTestCard());
-
+  const player = {
+    userId: "player1",
+    username: "Player 1",
+    deckId: "deck1",
+    health: 30,
+    energy: 10,
+    hand,
+    board,
+    graveyard: [],
+    deck,
+  };
   return {
     id: fc.sample(fc.uuid(), 1)[0],
     type: BattleType.CASUAL,
     status: BattleStatus.IN_PROGRESS,
-    player1: {
-      userId: "player1",
-      username: "Player 1",
-      deckId: "deck1",
-      health: 30,
-      energy: 10,
-      hand: hand,
-      board: board,
-      graveyard: [],
-      deck: deck, // Extended property for deck
-    } as any,
+    player1: player,
     player2: {
       userId: "player2",
       username: "Player 2",

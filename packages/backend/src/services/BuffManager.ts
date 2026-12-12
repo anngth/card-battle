@@ -28,12 +28,7 @@ export class BuffManager {
     const card = this.findCardInBattle(battle, targetCardId);
     if (!card) return false;
 
-    // Initialize activeEffects array if needed
-    if (!(card as any).activeEffects) {
-      (card as any).activeEffects = [];
-    }
-
-    const activeEffects: ActiveEffect[] = (card as any).activeEffects;
+    const activeEffects = (card.activeEffects ??= []);
 
     // Handle stacking behavior
     const existingEffect = activeEffects.find(
@@ -60,13 +55,14 @@ export class BuffManager {
           this.applyStatChange(card, effect);
           return true;
 
-        case StackBehavior.REPLACE:
+        case StackBehavior.REPLACE: {
           // Remove old effect and apply new
           this.removeStatChange(card, existingEffect);
           const index = activeEffects.indexOf(existingEffect);
           activeEffects[index] = effect;
           this.applyStatChange(card, effect);
           return true;
+        }
 
         case StackBehavior.IGNORE:
           // Don't apply if same type exists
@@ -100,7 +96,7 @@ export class BuffManager {
     if (!player) return;
 
     for (const card of player.board) {
-      const activeEffects: ActiveEffect[] = (card as any).activeEffects;
+      const activeEffects = card.activeEffects;
       if (!activeEffects) continue;
 
       const expiredEffects: ActiveEffect[] = [];
@@ -128,7 +124,7 @@ export class BuffManager {
    * Get all active effects on a card
    */
   getActiveEffects(card: Card): ActiveEffect[] {
-    return (card as any).activeEffects || [];
+    return card.activeEffects ?? [];
   }
 
   /**

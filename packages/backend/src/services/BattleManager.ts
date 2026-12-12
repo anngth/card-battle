@@ -13,12 +13,20 @@ import {
   BattleType,
   BattleAction,
   AbilityTrigger,
+  GAME_CONFIG,
 } from "@tk/shared";
 import { db } from "../db/init";
 import { users, decks, battles, userStats, cards } from "../db/schema";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, TransactionRollbackError } from "drizzle-orm";
 import { config } from "../config";
 import { AbilityExecutor } from "./AbilityExecutor";
+import { toBattleView } from "./battleView";
+
+type BattleMessage =
+  | { type: "battle_start" | "state_update"; battle: BattleState }
+  | { type: "battle_end"; battle: BattleState; winnerId?: string; reason?: "opponent_disconnected" }
+  | { type: "ability_executed"; battleId: string; result: AbilityResult }
+  | { type: "error"; code: string; message: string };
 
 interface PlayerConnection {
   userId: string;
@@ -31,12 +39,13 @@ interface QueueEntry {
   userId: string;
   deckId: string;
   connection: PlayerConnection;
+  status: "validating" | "waiting" | "pairing";
 }
 
 export class BattleManager {
   private connections: Map<string, PlayerConnection> = new Map();
   private battles: Map<string, BattleState> = new Map();
-  private waitingQueue: Map<string, QueueEntry> = new Map();
+  private matchmaking: Map<string, QueueEntry> = new Map();
   private abilityExecutors: Map<string, AbilityExecutor> = new Map();
 
   constructor(private fastify: FastifyInstance) {
@@ -151,7 +160,7 @@ export class BattleManager {
               const previous = this.connections.get(user.userId);
               if (previous) {
                 playerConnection.battleId = previous.battleId;
-                const queued = this.waitingQueue.get(user.userId);
+                const queued = this.matchmaking.get(user.userId);
                 if (queued) queued.connection = playerConnection;
                 this.connections.set(user.userId, playerConnection);
                 try {
@@ -190,7 +199,7 @@ export class BattleManager {
         socket.on("close", () => {
           clearTimeout(authTimeout);
           if (playerConnection) {
-            this.handleDisconnect(playerConnection);
+            void this.handleDisconnect(playerConnection);
           }
         });
       },
@@ -224,62 +233,37 @@ export class BattleManager {
     }
   }
 
-  private handleDisconnect(closed: PlayerConnection) {
+  private async handleDisconnect(closed: PlayerConnection) {
     const userId = closed.userId;
     const connection = this.connections.get(userId);
     // Ignore close events of sockets that were already replaced by a reconnect.
     if (!connection || connection !== closed) return;
 
     this.fastify.log.info(`Player ${connection.username} disconnected`);
-    this.waitingQueue.delete(userId);
-
-    if (connection.battleId) {
-      const battle = this.battles.get(connection.battleId);
-      if (battle && battle.status === BattleStatus.IN_PROGRESS) {
-        const winnerId =
-          battle.player1.userId === userId
-            ? battle.player2.userId
-            : battle.player1.userId;
-
-        battle.status = BattleStatus.ABANDONED;
-        battle.winnerId = winnerId;
-        battle.endedAt = new Date();
-
-        const opponentConn = this.connections.get(winnerId);
-        if (opponentConn && opponentConn.socket.readyState === 1) {
-          opponentConn.socket.send(
-            JSON.stringify({
-              type: "battle_end",
-              battle,
-              winnerId,
-              reason: "opponent_disconnected",
-            }),
-          );
-        }
-      }
-      // Persist the result (the leaver loses), then release memory.
-      if (battle && battle.status === BattleStatus.ABANDONED) {
-        this.saveBattleResult(battle).catch((err) =>
-          this.fastify.log.error(err),
-        );
-      }
-      this.finalizeBattle(connection.battleId);
-    }
-
+    this.matchmaking.delete(userId);
     this.connections.delete(userId);
+
+    const battle = connection.battleId && this.battles.get(connection.battleId);
+    if (!battle || battle.status !== BattleStatus.IN_PROGRESS) return;
+
+    battle.status = BattleStatus.ABANDONED;
+    battle.winnerId = battle.player1.userId === userId ? battle.player2.userId : battle.player1.userId;
+    battle.endedAt = new Date();
+    await this.finishBattle(battle, "opponent_disconnected");
   }
 
   private async handleMessage(
     connection: PlayerConnection,
     data: { type: string; payload?: unknown },
   ) {
+    if (this.connections.get(connection.userId) !== connection) return;
     const { type, payload } = data;
 
     switch (type) {
       case "queue":
         await this.handleQueue(
           connection,
-          payload as { userId: string; deckId: string },
+          payload as { deckId: string },
         );
         break;
       case "action":
@@ -304,89 +288,102 @@ export class BattleManager {
 
   private async handleQueue(
     connection: PlayerConnection,
-    payload: { userId: string; deckId: string },
+    payload: { deckId: string },
   ) {
+    const { userId } = connection;
+    if (connection.battleId) {
+      this.sendBattleMessage(connection, {
+        type: "error", code: "already_in_battle", message: "You are already in a battle",
+      });
+      return;
+    }
+    if (this.matchmaking.has(userId)) return;
+
     // Only allow queueing with a deck owned by the authenticated user.
     const deckId = typeof payload?.deckId === "string" ? payload.deckId : "";
     const isUuid =
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
         deckId,
       );
-    const [ownedDeck] = isUuid
-      ? await db
-          .select({ id: decks.id })
-          .from(decks)
-          .where(and(eq(decks.id, deckId), eq(decks.userId, connection.userId)))
-      : [];
-    if (!ownedDeck) {
-      connection.socket.send(
-        JSON.stringify({
-          type: "error",
-          code: "invalid_deck",
-          message: "Deck not found",
-        }),
-      );
+    // Register the request before awaiting the database so leave can cancel validation too.
+    const entry: QueueEntry = { userId, deckId, connection, status: "validating" };
+    this.matchmaking.set(userId, entry);
+    try {
+      const [ownedDeck] = isUuid
+        ? await db
+            .select({ id: decks.id })
+            .from(decks)
+            .where(and(eq(decks.id, deckId), eq(decks.userId, userId)))
+        : [];
+      if (!this.isQueued(entry)) return;
+      if (!ownedDeck) {
+        this.matchmaking.delete(userId);
+        this.sendBattleMessage(entry.connection, {
+          type: "error", code: "invalid_deck", message: "Deck not found",
+        });
+        return;
+      }
+    } catch (err) {
+      this.failMatchmaking([entry], err);
+      return;
+    }
+    await this.matchOrWait(entry);
+  }
+
+  private isQueued(entry: QueueEntry): boolean {
+    return this.matchmaking.get(entry.userId) === entry &&
+      this.connections.get(entry.userId) === entry.connection &&
+      entry.connection.socket.readyState === 1;
+  }
+
+  private async matchOrWait(entry: QueueEntry): Promise<void> {
+    if (!this.isQueued(entry)) return;
+    const opponent = [...this.matchmaking.values()].find((candidate) =>
+      candidate !== entry && candidate.status === "waiting" && this.isQueued(candidate)
+    );
+    if (!opponent) {
+      entry.status = "waiting";
+      entry.connection.socket.send(JSON.stringify({ type: "queue_status", inQueue: true, position: 1 }));
       return;
     }
 
-    // Drop queue entries whose socket is gone, so we never pair with a ghost.
-    for (const [id, entry] of this.waitingQueue) {
-      if (
-        entry.connection.socket.readyState !== 1 ||
-        this.connections.get(id) !== entry.connection
-      ) {
-        this.waitingQueue.delete(id);
-      }
-    }
-    const waitingEntry = Array.from(this.waitingQueue.values())[0];
-
-    if (waitingEntry && waitingEntry.userId !== connection.userId) {
-      const battleId = crypto.randomUUID();
-      // Claim the waiting entry synchronously so two concurrent queuers
-      // cannot both pair with it.
-      this.waitingQueue.delete(waitingEntry.userId);
-      let battle: BattleState;
-      try {
-        battle = await this.createBattle(
-          battleId,
-          waitingEntry.userId,
-          connection.userId,
-          waitingEntry.deckId,
-          deckId,
-        );
-      } catch (err) {
-        this.fastify.log.error(err);
-        const msg = JSON.stringify({
-          type: "error",
-          code: "matchmaking_failed",
-          message: "Could not start the battle, please queue again",
-        });
-        for (const c of [waitingEntry.connection, connection]) {
-          if (c.socket.readyState === 1) c.socket.send(msg);
+    const pair = [opponent, entry];
+    for (const player of pair) player.status = "pairing";
+    const battleId = crypto.randomUUID();
+    const canStart = () => pair.every((player) => this.isQueued(player));
+    try {
+      const battle = await this.createBattle(
+        battleId, opponent.userId, entry.userId, opponent.deckId, entry.deckId, canStart,
+      );
+      if (battle && canStart()) {
+        for (const player of pair) {
+          this.matchmaking.delete(player.userId);
+          player.connection.battleId = battleId;
         }
+        this.battles.set(battleId, battle);
+        this.broadcastToBattle(battleId, { type: "battle_start", battle });
         return;
       }
 
-      this.battles.set(battleId, battle);
+      // A cancellation can still arrive while PostgreSQL commits the insert.
+      if (battle) await db.delete(battles).where(eq(battles.id, battleId));
+    } catch (err) {
+      this.failMatchmaking(pair, err);
+      return;
+    }
 
-      waitingEntry.connection.battleId = battleId;
-      connection.battleId = battleId;
+    const remaining = pair.find((player) => this.isQueued(player));
+    if (remaining) await this.matchOrWait(remaining);
+  }
 
-      this.broadcastToBattle(battleId, { type: "battle_start", battle });
-    } else {
-      this.waitingQueue.set(connection.userId, {
-        userId: connection.userId,
-        deckId,
-        connection,
+  private failMatchmaking(entries: QueueEntry[], error: unknown) {
+    this.fastify.log.error(error);
+    for (const entry of entries) {
+      if (this.matchmaking.get(entry.userId) !== entry) continue;
+      this.matchmaking.delete(entry.userId);
+      this.sendBattleMessage(entry.connection, {
+        type: "error", code: "matchmaking_failed", message: "Could not start the battle, please queue again",
       });
-
-      connection.socket.send(
-        JSON.stringify({
-          type: "queue_status",
-          inQueue: true,
-          position: this.waitingQueue.size,
-        }),
-      );
     }
   }
 
@@ -396,7 +393,8 @@ export class BattleManager {
     player2Id: string,
     deck1Id: string,
     deck2Id: string,
-  ): Promise<BattleState> {
+    canStart: () => boolean,
+  ): Promise<BattleState | null> {
     // Query usernames
     const [user1] = await db
       .select({ username: users.username })
@@ -444,39 +442,45 @@ export class BattleManager {
       startedAt: new Date(),
     };
 
-    // Save battle to database
-    await db.insert(battles).values({
-      id,
-      type: battle.type,
-      player1Id,
-      player2Id,
-      player1DeckId: deck1Id,
-      player2DeckId: deck2Id,
-      startedAt: new Date(),
-    });
+    if (!canStart()) return null;
+    try {
+      await db.transaction(async (tx) => {
+        await tx.insert(battles).values({
+          id,
+          type: battle.type,
+          player1Id,
+          player2Id,
+          player1DeckId: deck1Id,
+          player2DeckId: deck2Id,
+          startedAt: battle.startedAt,
+        });
+        if (!canStart()) tx.rollback();
+      });
+    } catch (err) {
+      if (err instanceof TransactionRollbackError) return null;
+      throw err;
+    }
 
     return battle;
   }
 
   private async loadInitialHand(deckId: string): Promise<Card[]> {
-    try {
-      const [deck] = await db
-        .select({ cards: decks.cards })
-        .from(decks)
-        .where(eq(decks.id, deckId));
-      if (!deck) return [];
+    const [deck] = await db
+      .select({ cards: decks.cards })
+      .from(decks)
+      .where(eq(decks.id, deckId));
+    const handCardIds = deck?.cards.slice(0, GAME_CONFIG.INITIAL_HAND_SIZE);
+    if (handCardIds?.length !== GAME_CONFIG.INITIAL_HAND_SIZE) {
+      throw new Error("Deck has too few cards for an opening hand");
+    }
 
-      const cardIds = deck.cards as string[];
-      if (!cardIds || cardIds.length === 0) return [];
-
-      const handCardIds = cardIds.slice(0, 5);
-      const handCards = await db
-        .select()
-        .from(cards)
-        .where(inArray(cards.id, handCardIds));
-
-      return handCards.map((card) => ({
-        id: card.id,
+    const handCards = await db.select().from(cards).where(inArray(cards.id, handCardIds));
+    const byId = new Map(handCards.map((card) => [card.id, card]));
+    return handCardIds.map((id) => {
+      const card = byId.get(id);
+      if (!card) throw new Error("Deck contains an unavailable card");
+      return {
+        id: crypto.randomUUID(),
         name: card.name,
         type: card.type as Card["type"],
         faction: card.faction as Card["faction"],
@@ -490,22 +494,27 @@ export class BattleManager {
         imageUrl: card.imageUrl || undefined,
         flavorText: card.flavorText || undefined,
         era: card.era as Card["era"],
-      }));
-    } catch {
-      return [];
-    }
+      };
+    });
   }
 
-  private broadcastToBattle(battleId: string, message: object) {
+  private sendBattleMessage(connection: PlayerConnection, message: BattleMessage) {
+    if (connection.socket.readyState !== 1) return;
+    const view = "battle" in message
+      ? { ...message, battle: toBattleView(message.battle, connection.userId) }
+      : message;
+    connection.socket.send(JSON.stringify(view));
+  }
+
+  private broadcastToBattle(battleId: string, message: BattleMessage) {
     const battle = this.battles.get(battleId);
     if (!battle) return;
 
-    const messageStr = JSON.stringify(message);
     const player1Conn = this.connections.get(battle.player1.userId);
     const player2Conn = this.connections.get(battle.player2.userId);
 
     for (const conn of [player1Conn, player2Conn]) {
-      if (conn && conn.socket.readyState === 1) conn.socket.send(messageStr);
+      if (conn) this.sendBattleMessage(conn, message);
     }
   }
 
@@ -591,16 +600,7 @@ export class BattleManager {
     }
 
     if ((battle.status as BattleStatus) === BattleStatus.COMPLETED) {
-      this.broadcastToBattle(battleId, {
-        type: "battle_end",
-        battle,
-        winnerId: battle.winnerId,
-      });
-      try {
-        await this.saveBattleResult(battle);
-      } finally {
-        this.finalizeBattle(battleId);
-      }
+      await this.finishBattle(battle);
     } else {
       this.broadcastToBattle(battleId, { type: "state_update", battle });
     }
@@ -698,7 +698,7 @@ export class BattleManager {
 
         const target = opponent.board.find((c) => c?.id === payload.targetId);
         if (!target) {
-          opponent.health -= attacker.attack;
+          opponent.health = Math.max(0, opponent.health - attacker.attack);
           if (opponent.health <= 0) {
             battle.status = BattleStatus.COMPLETED;
             battle.winnerId = userId;
@@ -938,20 +938,44 @@ export class BattleManager {
     void buffManager;
 
     // Clear active effects from the card
-    if ((card as any).activeEffects) {
-      (card as any).activeEffects = [];
+    if (card.activeEffects) {
+      card.activeEffects = [];
     }
 
     // Remove cooldowns for this card
     executor.getCooldownManager().removeCardCooldowns(card.id);
   }
 
-  private async saveBattleResult(battle: BattleState) {
-    const loserId =
-      battle.player1.userId === battle.winnerId
-        ? battle.player2.userId
-        : battle.player1.userId;
+  private async finishBattle(
+    battle: BattleState,
+    reason?: "opponent_disconnected",
+    retryDelay = 1000,
+  ) {
+    try {
+      await this.saveBattleResult(battle);
+    } catch (err) {
+      this.fastify.log.error(err);
+      if (retryDelay === 1000) {
+        this.broadcastToBattle(battle.id, {
+          type: "error",
+          code: "result_save_pending",
+          message: "The battle has ended. Saving the result will be retried automatically.",
+        });
+      }
+      setTimeout(
+        () => void this.finishBattle(battle, reason, Math.min(retryDelay * 2, 30_000)),
+        retryDelay,
+      ).unref();
+      return;
+    }
 
+    this.broadcastToBattle(battle.id, {
+      type: "battle_end", battle, winnerId: battle.winnerId, reason,
+    });
+    this.finalizeBattle(battle.id);
+  }
+
+  private async saveBattleResult(battle: BattleState) {
     const duration =
       battle.endedAt && battle.startedAt
         ? Math.floor(
@@ -962,40 +986,45 @@ export class BattleManager {
     const winnerId = battle.winnerId || null;
     const endedAt = battle.endedAt || new Date();
 
-    await db
-      .update(battles)
-      .set({
-        winnerId,
-        endedAt,
-        durationSeconds: duration,
-        battleData: battle,
-      })
-      .where(eq(battles.id, battle.id));
+    await db.transaction(async (tx) => {
+      const [saved] = await tx
+        .update(battles)
+        .set({ winnerId, endedAt, durationSeconds: duration, battleData: battle })
+        .where(and(eq(battles.id, battle.id), isNull(battles.endedAt)))
+        .returning({ id: battles.id });
+      // A retry after a successful commit must never increment the stats again.
+      if (!saved || !winnerId) return;
 
-    if (battle.winnerId) {
-      await db
-        .update(userStats)
-        .set({
-          wins: sql`${userStats.wins} + 1`,
-          totalBattles: sql`${userStats.totalBattles} + 1`,
-          currentStreak: sql`${userStats.currentStreak} + 1`,
-          bestStreak: sql`GREATEST(${userStats.bestStreak}, ${userStats.currentStreak} + 1)`,
-        })
-        .where(eq(userStats.userId, battle.winnerId));
+      const loserId = battle.player1.userId === winnerId ? battle.player2.userId : battle.player1.userId;
+      await tx
+        .insert(userStats)
+        .values({ userId: winnerId, wins: 1, totalBattles: 1, currentStreak: 1, bestStreak: 1 })
+        .onConflictDoUpdate({
+          target: userStats.userId,
+          set: {
+            wins: sql`${userStats.wins} + 1`,
+            totalBattles: sql`${userStats.totalBattles} + 1`,
+            currentStreak: sql`${userStats.currentStreak} + 1`,
+            bestStreak: sql`GREATEST(${userStats.bestStreak}, ${userStats.currentStreak} + 1)`,
+          },
+        });
 
-      await db
-        .update(userStats)
-        .set({
-          losses: sql`${userStats.losses} + 1`,
-          totalBattles: sql`${userStats.totalBattles} + 1`,
-          currentStreak: 0,
-        })
-        .where(eq(userStats.userId, loserId));
-    }
+      await tx
+        .insert(userStats)
+        .values({ userId: loserId, losses: 1, totalBattles: 1 })
+        .onConflictDoUpdate({
+          target: userStats.userId,
+          set: {
+            losses: sql`${userStats.losses} + 1`,
+            totalBattles: sql`${userStats.totalBattles} + 1`,
+            currentStreak: 0,
+          },
+        });
+    });
   }
 
   private async handleLeave(connection: PlayerConnection) {
-    this.waitingQueue.delete(connection.userId);
+    this.matchmaking.delete(connection.userId);
 
     if (connection.battleId) {
       const battle = this.battles.get(connection.battleId);

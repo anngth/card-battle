@@ -214,9 +214,8 @@ describe("Effect Handlers - Property Tests", () => {
 
             const targetCard = createTestCard({
               health: actualCurrentHealth,
+              maxHealth,
             });
-            // Set max health
-            (targetCard as any).maxHealth = maxHealth;
 
             const battle = createTestBattle([targetCard], []);
 
@@ -250,8 +249,7 @@ describe("Effect Handlers - Property Tests", () => {
           fc.integer({ min: 1, max: 100 }), // max health
           (healValue, maxHealth) => {
             // Card at full health
-            const targetCard = createTestCard({ health: maxHealth });
-            (targetCard as any).maxHealth = maxHealth;
+            const targetCard = createTestCard({ health: maxHealth, maxHealth });
 
             const battle = createTestBattle([targetCard], []);
 

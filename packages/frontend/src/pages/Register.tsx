@@ -25,8 +25,8 @@ export default function Register() {
       const response = await api.register(formData);
       setAuth(response.user, response.accessToken, response.refreshToken);
       navigate("/");
-    } catch (err: any) {
-      setError(err.message || "Registration failed");
+    } catch (err) {
+      setError((err instanceof Error && err.message) || "Registration failed");
     } finally {
       setLoading(false);
     }
@@ -50,10 +50,11 @@ export default function Register() {
           )}
 
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
+            <label htmlFor="register-username" className="block text-sm font-medium text-gray-300 mb-2">
               Username
             </label>
             <input
+              id="register-username"
               type="text"
               value={formData.username}
               onChange={(e) =>
@@ -65,10 +66,11 @@ export default function Register() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
+            <label htmlFor="register-email" className="block text-sm font-medium text-gray-300 mb-2">
               Email
             </label>
             <input
+              id="register-email"
               type="email"
               value={formData.email}
               onChange={(e) =>
@@ -80,10 +82,11 @@ export default function Register() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
+            <label htmlFor="register-password" className="block text-sm font-medium text-gray-300 mb-2">
               Password
             </label>
             <input
+              id="register-password"
               type="password"
               value={formData.password}
               onChange={(e) =>
