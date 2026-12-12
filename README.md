@@ -5,12 +5,13 @@ Web-based card battle RPG set in the Three Kingdoms period. Strategic multiplaye
 ## Quick Start
 
 ```bash
-# 1. Configure PostgreSQL
+# 1. Configure PostgreSQL and JWT
+cp packages/backend/.env.example packages/backend/.env
 nano packages/backend/.env
-# Update: DB_USER, DB_PASSWORD
+# Update: DB_USER, DB_PASSWORD, and JWT_SECRET (production: openssl rand -hex 32)
 
 # 2. Create database
-psql -U postgres -c "CREATE DATABASE card_battle;"
+psql -U postgres -c "CREATE DATABASE three_kingdoms;"
 
 # 3. Start
 npm install
@@ -82,16 +83,16 @@ docker compose up -d --build   # web :80, API 127.0.0.1:3000, Postgres 127.0.0.1
 ```
 
 - `DB_PASSWORD` only applies when the `postgres_data` volume is first created. For an existing volume run `ALTER USER postgres PASSWORD '...'` or recreate it (`docker compose down -v`).
+- `CORS_ORIGINS` and `FRONTEND_PORT` (default `80`) can be overridden via environment variables.
 - The backend production build is one esbuild bundle (`npm run build --workspace=@tk/backend`; build `@tk/shared` first for type-checking).
 - Access tokens must carry `type: access`. Old sessions are refreshed by the REST client; the WebSocket needs a page reload.
 
 ## Known issues
 
-- `POST /api/v1/cards/craft` adds any card for free and ignores `cardId` in its ownership lookup (business-logic stub).
+- `POST /api/v1/cards/craft` currently returns `501 Not Implemented` until a crafting resource system is added.
 - `/cards/collection/:userId` and `/users/stats/:userId` are public.
 - `ON_DEATH` abilities are not queued yet.
-- The WebSocket token is passed in the query string (visible in proxy logs).
-- `npm audit` reports vulnerabilities that need major upgrades (Fastify 5, zod 4, drizzle).
+- `npm audit --omit=dev` currently reports 6 high-severity advisories in `ws` / `engine.io` (via `@fastify/websocket` and `socket.io`), plus 2 dev-only advisories.
 
 ## Troubleshooting
 

@@ -82,62 +82,98 @@ export class BattleManager {
     this.fastify.get(
       "/ws/battle",
       { websocket: true },
-      async (socket, req) => {
-        const url = new URL(req.url || "", `http://${req.headers.host}`);
-        const token = url.searchParams.get("token");
+      (socket) => {
+        let playerConnection: PlayerConnection | null = null;
 
-        if (!token) {
-          socket.send(
-            JSON.stringify({
-              type: "error",
-              code: "invalid_token",
-              message: "No token provided",
-            }),
-          );
-          socket.close();
-          return;
-        }
-
-        const user = await this.validateToken(token);
-        if (!user) {
-          socket.send(
-            JSON.stringify({
-              type: "error",
-              code: "invalid_token",
-              message: "Invalid or expired token",
-            }),
-          );
-          socket.close();
-          return;
-        }
-
-        const playerConnection: PlayerConnection = {
-          userId: user.userId,
-          username: user.username,
-          socket: socket,
-        };
-        // Replace any previous connection of this user (reconnect): keep the
-        // battle/queue state on the new connection and close the old socket.
-        const previous = this.connections.get(user.userId);
-        if (previous) {
-          playerConnection.battleId = previous.battleId;
-          const queued = this.waitingQueue.get(user.userId);
-          if (queued) queued.connection = playerConnection;
-          this.connections.set(user.userId, playerConnection);
-          try {
-            previous.socket.close(4000, "replaced");
-          } catch {
-            // ignore
+        const authTimeout = setTimeout(() => {
+          if (!playerConnection) {
+            try {
+              socket.send(
+                JSON.stringify({
+                  type: "error",
+                  code: "auth_timeout",
+                  message: "Authentication timeout",
+                }),
+              );
+              socket.close(4001, "auth_timeout");
+            } catch {
+              // ignore
+            }
           }
-        } else {
-          this.connections.set(user.userId, playerConnection);
-        }
-
-        this.fastify.log.info(`Player ${user.username} connected`);
+        }, 10_000);
 
         socket.on("message", async (message: Buffer | string) => {
           try {
             const data = JSON.parse(message.toString());
+
+            if (!playerConnection) {
+              if (
+                data?.type !== "auth" ||
+                typeof data.token !== "string" ||
+                data.token.length === 0
+              ) {
+                clearTimeout(authTimeout);
+                socket.send(
+                  JSON.stringify({
+                    type: "error",
+                    code: "unauthenticated",
+                    message: "Authenticate first",
+                  }),
+                );
+                socket.close();
+                return;
+              }
+
+              const user = await this.validateToken(data.token);
+              clearTimeout(authTimeout);
+
+              if (!user) {
+                socket.send(
+                  JSON.stringify({
+                    type: "error",
+                    code: "invalid_token",
+                    message: "Invalid or expired token",
+                  }),
+                );
+                socket.close();
+                return;
+              }
+
+              if (socket.readyState !== 1) return;
+
+              playerConnection = {
+                userId: user.userId,
+                username: user.username,
+                socket: socket,
+              };
+              // Replace any previous connection of this user (reconnect): keep the
+              // battle/queue state on the new connection and close the old socket.
+              const previous = this.connections.get(user.userId);
+              if (previous) {
+                playerConnection.battleId = previous.battleId;
+                const queued = this.waitingQueue.get(user.userId);
+                if (queued) queued.connection = playerConnection;
+                this.connections.set(user.userId, playerConnection);
+                try {
+                  previous.socket.close(4000, "replaced");
+                } catch {
+                  // ignore
+                }
+              } else {
+                this.connections.set(user.userId, playerConnection);
+              }
+
+              this.fastify.log.info(`Player ${user.username} connected`);
+              socket.send(
+                JSON.stringify({
+                  type: "authenticated",
+                  userId: user.userId,
+                  username: user.username,
+                }),
+              );
+              return;
+            }
+
             await this.handleMessage(playerConnection, data);
           } catch (err) {
             this.fastify.log.error(`WebSocket error: ${String(err)}`);
@@ -152,7 +188,10 @@ export class BattleManager {
         });
 
         socket.on("close", () => {
-          this.handleDisconnect(playerConnection);
+          clearTimeout(authTimeout);
+          if (playerConnection) {
+            this.handleDisconnect(playerConnection);
+          }
         });
       },
     );

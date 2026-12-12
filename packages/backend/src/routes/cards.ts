@@ -1,7 +1,7 @@
 import { FastifyPluginAsync } from "fastify";
 import { db } from "../db/init";
 import { cards, userCards } from "../db/schema";
-import { eq, asc, sql } from "drizzle-orm";
+import { eq, asc } from "drizzle-orm";
 
 export const cardRoutes: FastifyPluginAsync = async (fastify) => {
   // Get all cards
@@ -76,36 +76,9 @@ export const cardRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Craft a card
-  fastify.post("/craft", { preHandler: fastify.authenticate }, async (request, reply) => {
-    try {
-      const { userId } = request.user as { userId: string };
-      const { cardId } = request.body as { cardId: string };
-
-      // Check if user already has this card
-      const [existing] = await db
-        .select({ id: userCards.id, quantity: userCards.quantity })
-        .from(userCards)
-        .where(eq(userCards.userId, userId));
-
-      if (existing) {
-        // Increase quantity
-        await db
-          .update(userCards)
-          .set({ quantity: sql`${userCards.quantity} + 1` })
-          .where(eq(userCards.id, existing.id));
-      } else {
-        // Add new card
-        await db.insert(userCards).values({
-          userId,
-          cardId,
-          quantity: 1,
-        });
-      }
-
-      return { success: true };
-    } catch (error) {
-      fastify.log.error(error);
-      return reply.code(500).send({ error: "Failed to craft card" });
-    }
+  fastify.post("/craft", { preHandler: fastify.authenticate }, async (_request, reply) => {
+    return reply.code(501).send({
+      error: "Card crafting is not yet implemented",
+    });
   });
 };

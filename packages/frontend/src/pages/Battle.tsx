@@ -39,16 +39,15 @@ export default function Battle() {
     };
   }, []);
 
-  const connectWebSocket = () => {
+  const connectWebSocket = (onAuthenticated?: () => void) => {
     const accessToken = useAuthStore.getState().accessToken;
     if (!accessToken) return;
     const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(
-      `${scheme}://${window.location.host}/ws/battle?token=${encodeURIComponent(accessToken)}`
-    );
+    const ws = new WebSocket(`${scheme}://${window.location.host}/ws/battle`);
 
     ws.onopen = () => {
       console.log("WebSocket connected");
+      ws.send(JSON.stringify({ type: "auth", token: accessToken }));
     };
 
     ws.onmessage = (event) => {
@@ -56,6 +55,9 @@ export default function Battle() {
       console.log("Received:", message);
 
       switch (message.type) {
+        case "authenticated":
+          onAuthenticated?.();
+          break;
         case "battle_start":
           setBattleState(message.battle);
           setIsSearching(false);
@@ -100,9 +102,7 @@ export default function Battle() {
     }
 
     setIsSearching(true);
-    connectWebSocket();
-
-    setTimeout(() => {
+    connectWebSocket(() => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(
           JSON.stringify({
@@ -114,7 +114,7 @@ export default function Battle() {
           })
         );
       }
-    }, 500);
+    });
   };
 
   const handleCancelSearch = () => {
