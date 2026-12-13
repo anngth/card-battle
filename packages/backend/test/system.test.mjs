@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { getCollection, register, startTestServer } from "./support/server.mjs";
@@ -60,7 +61,7 @@ test("compiled backend with PostgreSQL", { timeout: 45000 }, async (t) => {
     });
     await request(path, { method: "PUT", body: updated, token });
     const { decks } = await request("/api/v1/decks", { token });
-    assert.deepEqual(decks.map(({ id, name, cards }) => ({ id, name, cards })), [
+    assert.deepEqual(decks.filter(({ id }) => id === deck.id).map(({ id, name, cards }) => ({ id, name, cards })), [
       { id: deck.id, name: updated.name, cards: updated.cards },
     ]);
     await request(path, { method: "DELETE", token });
@@ -80,29 +81,35 @@ test("compiled backend with PostgreSQL", { timeout: 45000 }, async (t) => {
     const two = await connect(battleTest, origin, second);
     const [startOne, startTwo] = await match(one, two, deckIds);
     assert.equal(startOne.battle.id, startTwo.battle.id);
-    assert.equal(startOne.battle.player1.userId, first.user.id);
-    assert.equal(startTwo.battle.player2.userId, second.user.id);
+    assert.deepEqual(new Set([startOne.battle.player1.userId, startOne.battle.player2.userId]), new Set([first.user.id, second.user.id]));
+    const goesFirst = startOne.battle.player1.userId === first.user.id;
+    const lead = goesFirst ? one : two;
+    const follow = goesFirst ? two : one;
+    const opening = goesFirst ? startOne : startTwo;
     assert.equal(startOne.battle.currentTurn, 1);
     assert.equal(startOne.battle.player1.handCount, 5);
-    assert.equal(new Set(startOne.battle.player1.hand.map(({ id }) => id)).size, 5);
+    assert.equal(new Set(opening.battle.player1.hand.map(({ id }) => id)).size, 5);
     assertHandVisibility(startOne.battle, first.user.id);
     assertHandVisibility(startTwo.battle, second.user.id);
 
-    const card = startOne.battle.player1.hand.find(({ energyCost }) => energyCost === 1);
+    const card = opening.battle.player1.hand.find(({ energyCost }) => energyCost === 1);
     assert.ok(card, "The first player should have a playable card");
-    const play = await broadcast(one, two, "state_update", {
+    const play = await broadcast(lead, follow, "state_update", {
       type: "action", payload: { action: "play_card", cardId: card.id, position: 0 },
     });
     for (const { battle } of play) {
       assert.equal(battle.player1.board[0].id, card.id);
       assert.equal(battle.player1.energy, 0);
     }
-    assertHandVisibility(play[0].battle, second.user.id);
-    assertHandVisibility(play[1].battle, first.user.id);
-    const turn = await broadcast(one, two, "state_update", {
+    const cannotRush = nextMessage(lead, "error");
+    lead.send(JSON.stringify({ type: "action", payload: { action: "attack", attackerId: card.id, targetId: opening.battle.player2.userId } }));
+    assert.equal((await cannotRush).code, "attack_unavailable");
+    const turn = await broadcast(lead, follow, "state_update", {
       type: "action", payload: { action: "end_turn" },
     });
-    assert.ok(turn.every(({ battle }) => battle.currentTurn === 2 && battle.turnNumber === 2));
+    assert.ok(turn.every(({ battle }) => battle.currentTurn === 2 && battle.turnNumber === 2 &&
+      battle.player2.energy === 1 && battle.player2.handCount === 6 && battle.player2.deckCount === 14));
+    for (const side of [opening.battle.player1, opening.battle.player2]) assert.equal("deck" in side, false);
 
     const ended = await broadcast(two, one, "battle_end", {
       type: "action", payload: { action: "surrender" },
@@ -142,11 +149,16 @@ test("ranked battle reliability", { timeout: 45000 }, async (t) => {
   const { origin, request, sql } = await startTestServer(t);
 
   await t.test("a lethal attack ends the battle and records one win and loss", async (battleTest) => {
-    const [first, second] = await Promise.all([
+    const [a, b] = await Promise.all([
       joinBattle(battleTest, origin, request, "test_combat_first"),
       joinBattle(battleTest, origin, request, "test_combat_second"),
     ]);
-    const [start] = await match(first.socket, second.socket, [first.deckId, second.deckId]);
+    // Keep this transport fixture short without changing the production card catalog.
+    await sql`UPDATE cards SET attack = 10 WHERE energy_cost = 1`;
+    const [viewA, viewB] = await match(a.socket, b.socket, [a.deckId, b.deckId]);
+    const goesFirst = viewA.battle.player1.userId === a.user.id;
+    const [first, second] = goesFirst ? [a, b] : [b, a];
+    const start = goesFirst ? viewA : viewB;
     const attacker = start.battle.player1.hand.find((card) =>
       card.energyCost === 1 && card.attack > 0 && card.abilities.length === 0
     );
@@ -156,6 +168,10 @@ test("ranked battle reliability", { timeout: 45000 }, async (t) => {
     await battleAction(first, second, "state_update", play);
     await battleAction(first, second, "state_update", { action: "end_turn" });
     await battleAction(second, first, "state_update", { action: "end_turn" });
+
+    const badTarget = nextMessage(first.socket, "error");
+    first.socket.send(JSON.stringify({ type: "action", payload: { action: "attack", attackerId: attacker.id, targetId: randomUUID() } }));
+    assert.equal((await badTarget).code, "no_target");
 
     for (let health = start.battle.player2.health; health > 0;) {
       health = Math.max(0, health - attacker.attack);
@@ -172,6 +188,9 @@ test("ranked battle reliability", { timeout: 45000 }, async (t) => {
         }
       }
       if (health > 0) {
+        const repeated = nextMessage(first.socket, "error");
+        first.socket.send(JSON.stringify({ type: "action", payload: { action: "attack", attackerId: attacker.id, targetId: second.user.id } }));
+        assert.equal((await repeated).code, "attack_unavailable");
         await battleAction(first, second, "state_update", { action: "end_turn" });
         await battleAction(second, first, "state_update", { action: "end_turn" });
       }
@@ -263,6 +282,79 @@ test("ranked battle reliability", { timeout: 45000 }, async (t) => {
     assert.equal((await repeated).code, "not_in_battle");
     await assertSingleResult(request, start.battle.id, winner, loser);
   });
+});
+
+test("authenticated practice lifecycle with real starter decks", { timeout: 45000 }, async (t) => {
+  const { request, sql } = await startTestServer(t);
+  const path = "/api/v1/practice";
+  await request(path, { status: 401 });
+
+  const players = [];
+  for (const faction of ["Wei", "Shu", "Wu"]) {
+    const { accessToken: token, user } = await register(request, `practice_${faction}`, faction);
+    const { decks } = await request("/api/v1/decks", { token });
+    assert.equal(decks.length, 1);
+    assert.equal(decks[0].name, `${faction} Starter`);
+    assert.equal(decks[0].cards.length, 20);
+    assert.equal(new Set(decks[0].cards).size, 10);
+    players.push({ token, user, deck: decks[0] });
+  }
+
+  const [first, second, third] = players;
+  const start = (player, id = randomUUID(), deckId = player.deck.id, status = 200) =>
+    request(`${path}/start`, { method: "POST", token: player.token, body: { id, deckId }, status });
+  const move = (player, match, action, status = 200) =>
+    request(`${path}/move`, { method: "POST", token: player.token,
+      body: { id: match.id, revision: match.revision, move: action }, status });
+
+  await start(second, randomUUID(), first.deck.id, 404);
+  const [raceA, raceB] = await Promise.all([start(first), start(first)]);
+  const original = raceA.match;
+  assert.equal(original.id, raceB.match.id);
+  assert.equal(original.active, "player");
+  assert.equal(original.revision, 0);
+  assert.ok(original.hand.length >= 5);
+  assert.equal(Object.hasOwn(original.bot, "hand"), false);
+  assert.equal(Object.hasOwn(original.bot, "deck"), false);
+  assert.deepEqual((await request(path, { token: first.token })).match, original);
+  assert.equal((await request(path, { token: second.token })).match, null);
+  await move(second, original, { kind: "surrender" }, 404);
+  await move(first, original, { kind: "attack", cardId: randomUUID(), targetId: "commander" }, 400);
+  assert.deepEqual((await request(path, { token: first.token })).match, original);
+
+  const { match: next } = await move(first, original, { kind: "pass" });
+  assert.equal(next.revision, 1);
+  assert.equal(next.active, "player");
+  assert.equal(next.round, original.round + 1);
+  assert.equal(next.player.deckCount, original.player.deckCount - 1);
+  await move(first, original, { kind: "pass" }, 409);
+  const { match: result } = await move(first, next, { kind: "surrender" });
+  assert.deepEqual(result.result, { winner: "bot", reason: "surrender" });
+  const { match: rematch } = await start(first);
+  assert.notEqual(rematch.id, result.id);
+  assert.equal(rematch.deckId, first.deck.id);
+  assert.equal(rematch.result, null);
+
+  // An older account can opt in to an idempotent starter grant.
+  await sql`DELETE FROM decks WHERE user_id = ${third.user.id}`;
+  const restored = await Promise.all([1, 2].map(() =>
+    request(`${path}/starter`, { method: "POST", token: third.token, body: {} })));
+  assert.equal(restored[0].deck.id, restored[1].deck.id);
+  const { decks } = await request("/api/v1/decks", { token: third.token });
+  assert.equal(decks.length, 1);
+  const { match: wu } = await start(third, randomUUID(), restored[0].deck.id);
+  assert.equal(wu.player.faction, "Wu");
+  const { match: shu } = await start(second);
+  assert.equal(shu.player.faction, "Shu");
+  let completed = shu;
+  for (let step = 0; step < 200 && !completed.result; step++) {
+    const choice = completed.choices.find(({ targetId }) => targetId === "commander")
+      ?? completed.choices[0] ?? { kind: "pass" };
+    ({ match: completed } = await move(second, completed, choice));
+  }
+  assert.ok(completed.result, "A normal match with a real deck must reach a result");
+  assert.ok(["supply", "combat"].includes(completed.result.reason));
+  assert.deepEqual((await request(path, { token: second.token })).match.result, completed.result);
 });
 
 async function joinBattle(t, origin, request, username) {

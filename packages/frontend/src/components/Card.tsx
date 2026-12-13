@@ -1,3 +1,5 @@
+import { useTranslation } from "../i18n/locale";
+import { cardLine, cardName, factionText, rarityText, typeText } from "../i18n/gameText";
 import {
   Card as CardType,
   Faction,
@@ -21,16 +23,8 @@ const factionColors: Record<
     bg: "bg-blue-900/50",
     text: "text-blue-300",
   },
-  [Faction.SHU]: {
-    border: "border-red-500",
-    bg: "bg-red-900/50",
-    text: "text-red-300",
-  },
-  [Faction.WU]: {
-    border: "border-green-500",
-    bg: "bg-green-900/50",
-    text: "text-green-300",
-  },
+  [Faction.SHU]: { border: "border-green-500", bg: "bg-green-900/50", text: "text-green-300" },
+  [Faction.WU]: { border: "border-red-500", bg: "bg-red-900/50", text: "text-red-300" },
   [Faction.NEUTRAL]: {
     border: "border-gray-500",
     bg: "bg-gray-900/50",
@@ -47,6 +41,7 @@ const rarityColors: Record<CardRarity, string> = {
 };
 
 export default function Card({ card, onClick, selected, disabled }: CardProps) {
+  const { locale, t } = useTranslation();
   const colors = factionColors[card.faction];
   const rarityColor = rarityColors[card.rarity];
 
@@ -58,6 +53,9 @@ export default function Card({ card, onClick, selected, disabled }: CardProps) {
 
   return (
     <div
+      data-faction={card.faction}
+      tabIndex={onClick && !disabled ? 0 : undefined}
+      onKeyDown={(event) => { if (!disabled && onClick && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onClick(); } }}
       className={`
         relative rounded-lg border-2 p-3 cursor-pointer transition-all
         ${colors.border} ${colors.bg}
@@ -69,8 +67,8 @@ export default function Card({ card, onClick, selected, disabled }: CardProps) {
       {/* Header */}
       <div className="mb-2 flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <h3 className="font-bold text-white text-sm truncate">{card.name}</h3>
-          <p className={`text-xs ${rarityColor}`}>{card.rarity}</p>
+          <h3 className="font-bold text-white text-sm truncate">{cardName(card, locale)}</h3>
+          <p className={`text-xs ${rarityColor}`}>{rarityText(card.rarity, locale)}</p>
         </div>
         <div className="flex items-center gap-1">
           <span className="text-xl font-bold text-yellow-400">
@@ -80,29 +78,29 @@ export default function Card({ card, onClick, selected, disabled }: CardProps) {
         </div>
       </div>
 
-      <CardArt card={card} className={`mb-2 block aspect-[8/5] w-full rounded border ${colors.border}`} />
+      <CardArt card={card} className={`ranked-card-art mb-2 block w-full rounded border ${colors.border}`} />
 
       {/* Type */}
       <div className={`text-xs ${colors.text} mb-1`}>
-        {card.type} • {card.faction}
+        {typeText(card.type, locale)} · {factionText(card.faction, t)}
       </div>
 
       {/* Description */}
       <p className="text-xs text-gray-300 mb-2 h-8 overflow-hidden line-clamp-2">
-        {description}
+        {cardLine(description, locale)}
       </p>
 
       {/* Stats */}
       <div className="flex gap-2 justify-center border-t border-gray-700 pt-2">
-        <div className="flex items-center gap-1" title="Attack">
+        <div className="flex items-center gap-1" title={t("attack")}>
           <span className="text-red-400">⚔️</span>
           <span className="text-sm font-bold text-white">{card.attack}</span>
         </div>
-        <div className="flex items-center gap-1" title="Defense">
+        <div className="flex items-center gap-1" title={t("defense")}>
           <span className="text-yellow-400">🛡️</span>
           <span className="text-sm font-bold text-white">{card.defense}</span>
         </div>
-        <div className="flex items-center gap-1" title="Health">
+        <div className="flex items-center gap-1" title={t("health")}>
           <span className="text-green-400">❤️</span>
           <span className="text-sm font-bold text-white">{card.health}</span>
         </div>

@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { FastifyInstance } from "fastify";
 import { WebSocket } from "@fastify/websocket";
 import type {
@@ -5,14 +6,13 @@ import type {
   BattleActionPayload,
   Card,
   AbilityContext,
-  AbilityDefinition,
   AbilityResult,
 } from "@tk/shared";
 import {
   BattleStatus,
   BattleType,
   BattleAction,
-  AbilityTrigger,
+  AbilityTrigger, AbilityTarget, BattleActionSchema, CardType, calculateDamage,
   GAME_CONFIG,
 } from "@tk/shared";
 import { db } from "../db/init";
@@ -20,6 +20,7 @@ import { users, decks, battles, userStats, cards } from "../db/schema";
 import { and, eq, inArray, isNull, sql, TransactionRollbackError } from "drizzle-orm";
 import { config } from "../config";
 import { AbilityExecutor } from "./AbilityExecutor";
+import { beginRankedTurn, canRankedAttack, dealRankedDeck, getCardAbilities, getRankedCardPlays } from "./rankedRules";
 import { toBattleView } from "./battleView";
 
 type BattleMessage =
@@ -266,12 +267,12 @@ export class BattleManager {
           payload as { deckId: string },
         );
         break;
-      case "action":
-        await this.handleBattleAction(
-          connection,
-          payload as BattleActionPayload,
-        );
+      case "action": {
+        const parsed = BattleActionSchema.safeParse(payload);
+        if (parsed.success) await this.handleBattleAction(connection, parsed.data);
+        else connection.socket.send(JSON.stringify({ type: "error", code: "invalid_action", message: "Unknown action" }));
         break;
+      }
       case "leave":
         await this.handleLeave(connection);
         break;
@@ -352,8 +353,9 @@ export class BattleManager {
     const battleId = crypto.randomUUID();
     const canStart = () => pair.every((player) => this.isQueued(player));
     try {
+      const [first, second] = randomInt(2) === 0 ? pair : [...pair].reverse();
       const battle = await this.createBattle(
-        battleId, opponent.userId, entry.userId, opponent.deckId, entry.deckId, canStart,
+        battleId, first.userId, second.userId, first.deckId, second.deckId, canStart,
       );
       if (battle && canStart()) {
         for (const player of pair) {
@@ -408,8 +410,8 @@ export class BattleManager {
     const player1Username = user1?.username || "Player 1";
     const player2Username = user2?.username || "Player 2";
 
-    const player1Hand = await this.loadInitialHand(deck1Id);
-    const player2Hand = await this.loadInitialHand(deck2Id);
+    const player1Hand = dealRankedDeck(await this.loadRankedDeck(deck1Id));
+    const player2Hand = dealRankedDeck(await this.loadRankedDeck(deck2Id));
 
     const battle: BattleState = {
       id,
@@ -421,7 +423,7 @@ export class BattleManager {
         deckId: deck1Id,
         health: config.game.initialHealth,
         energy: 1,
-        hand: player1Hand,
+        ...player1Hand, spentAttackers: [],
         board: [],
         graveyard: [],
       },
@@ -431,7 +433,7 @@ export class BattleManager {
         deckId: deck2Id,
         health: config.game.initialHealth,
         energy: 0,
-        hand: player2Hand,
+        ...player2Hand, spentAttackers: [],
         board: [],
         graveyard: [],
       },
@@ -464,13 +466,13 @@ export class BattleManager {
     return battle;
   }
 
-  private async loadInitialHand(deckId: string): Promise<Card[]> {
+  private async loadRankedDeck(deckId: string): Promise<Card[]> {
     const [deck] = await db
       .select({ cards: decks.cards })
       .from(decks)
       .where(eq(decks.id, deckId));
-    const handCardIds = deck?.cards.slice(0, GAME_CONFIG.INITIAL_HAND_SIZE);
-    if (handCardIds?.length !== GAME_CONFIG.INITIAL_HAND_SIZE) {
+    const handCardIds = deck?.cards;
+    if (!handCardIds || handCardIds.length < GAME_CONFIG.MIN_DECK_SIZE || handCardIds.length > GAME_CONFIG.MAX_DECK_SIZE) {
       throw new Error("Deck has too few cards for an opening hand");
     }
 
@@ -489,6 +491,7 @@ export class BattleManager {
         attack: card.attack,
         defense: card.defense,
         health: card.health,
+        maxHealth: card.health,
         morale: card.morale,
         abilities: (card.abilities as Card["abilities"]) || [],
         imageUrl: card.imageUrl || undefined,
@@ -579,7 +582,7 @@ export class BattleManager {
       connection.socket.send(
         JSON.stringify({
           type: "error",
-          code: "invalid_action",
+          code: result.code ?? "invalid_action",
           message: result.error,
         }),
       );
@@ -610,7 +613,7 @@ export class BattleManager {
     battle: BattleState,
     userId: string,
     payload: BattleActionPayload,
-  ): { success: boolean; error?: string; abilityResults?: AbilityResult[] } {
+  ): { success: boolean; error?: string; code?: string; abilityResults?: AbilityResult[] } {
     const isPlayer1 = battle.player1.userId === userId;
     const currentPlayer = isPlayer1 ? battle.player1 : battle.player2;
     const opponent = isPlayer1 ? battle.player2 : battle.player1;
@@ -627,16 +630,24 @@ export class BattleManager {
 
         const card = currentPlayer.hand[cardIndex];
         if (currentPlayer.energy < card.energyCost)
-          return { success: false, error: "Not enough energy" };
-        if (currentPlayer.board.length >= config.game.maxBoardSize)
-          return { success: false, error: "Board is full" };
+          return { success: false, code: "not_enough_energy", error: "Not enough energy" };
+        const stratagem = card.type === CardType.STRATAGEM;
+        if (!stratagem && currentPlayer.board.length >= config.game.maxBoardSize)
+          return { success: false, code: "board_full", error: "Board is full" };
+        const play = getRankedCardPlays(card, currentPlayer, opponent.board)
+          .find((option) => option.targetId === payload.targetId);
+        if (!play) return { success: false, code: "no_target", error: "No legal play for that target" };
 
         currentPlayer.energy -= card.energyCost;
         currentPlayer.hand.splice(cardIndex, 1);
-        currentPlayer.board.push(card);
+        if (stratagem) currentPlayer.graveyard.push(card);
+        else {
+          currentPlayer.board.push(card);
+          (currentPlayer.spentAttackers ??= []).push(card.id);
+        }
 
         // Apply PASSIVE abilities when card enters board
-        const passiveAbilities = this.getCardAbilities(
+        const passiveAbilities = getCardAbilities(
           card,
           AbilityTrigger.PASSIVE,
         );
@@ -647,25 +658,16 @@ export class BattleManager {
             sourcePlayerId: userId,
             ability,
           };
-          const result = executor.execute(battle, context);
+          const result = this.executeRankedAbility(battle, context);
           abilityResults.push(result);
         }
 
         // Execute ON_PLAY abilities
-        const onPlayAbilities = this.getCardAbilities(
-          card,
-          AbilityTrigger.ON_PLAY,
-        );
-        for (const ability of onPlayAbilities) {
-          const context: AbilityContext = {
-            battleId: battle.id,
-            sourceCardId: card.id,
-            sourcePlayerId: userId,
-            ability,
-            // ON_PLAY abilities typically don't need target selection
-            // Target is determined by ability.target type
-          };
-          const result = executor.execute(battle, context);
+        for (const ability of play.abilities) {
+          const context: AbilityContext = { battleId: battle.id, sourceCardId: card.id,
+            sourcePlayerId: userId, ability,
+            selectedTargetId: ability.target === AbilityTarget.SINGLE_ENEMY ? play.targetId : undefined };
+          const result = this.executeRankedAbility(battle, context);
           abilityResults.push(result);
         }
 
@@ -679,8 +681,15 @@ export class BattleManager {
         if (!attacker)
           return { success: false, error: "Attacker not found on board" };
 
+        if (!canRankedAttack(currentPlayer, attacker))
+          return { success: false, code: "attack_unavailable", error: "This unit cannot attack this turn" };
+        const target = opponent.board.find((unit) => unit.id === payload.targetId && unit.health > 0);
+        if (!target && opponent.userId !== payload.targetId)
+          return { success: false, code: "no_target", error: "Invalid target" };
+        (currentPlayer.spentAttackers ??= []).push(attacker.id);
+
         // Execute ON_ATTACK abilities before damage calculation
-        const onAttackAbilities = this.getCardAbilities(
+        const onAttackAbilities = getCardAbilities(
           attacker,
           AbilityTrigger.ON_ATTACK,
         );
@@ -692,11 +701,11 @@ export class BattleManager {
             ability,
             selectedTargetId: payload.targetId,
           };
-          const result = executor.execute(battle, context);
+          const result = this.executeRankedAbility(battle, context);
           abilityResults.push(result);
         }
 
-        const target = opponent.board.find((c) => c?.id === payload.targetId);
+        if (!currentPlayer.board.includes(attacker) || (target && !opponent.board.includes(target))) return { success: true, abilityResults };
         if (!target) {
           opponent.health = Math.max(0, opponent.health - attacker.attack);
           if (opponent.health <= 0) {
@@ -706,53 +715,24 @@ export class BattleManager {
             this.cleanupBattle(battle.id);
           }
         } else {
-          target.health -= attacker.attack;
-          attacker.health -= target.attack;
+          target.health -= calculateDamage(attacker.attack, Math.max(0, Math.min(10, target.defense)));
+          if (target.attack > 0) attacker.health -= calculateDamage(target.attack, Math.max(0, Math.min(10, attacker.defense)));
 
-          // Handle target death with ON_DEATH abilities
-          if (target.health <= 0) {
-            const onDeathAbilities = this.getCardAbilities(
-              target,
-              AbilityTrigger.ON_DEATH,
-            );
-            for (const ability of onDeathAbilities) {
-              const context: AbilityContext = {
-                battleId: battle.id,
-                sourceCardId: target.id,
-                sourcePlayerId: opponent.userId,
-                ability,
-              };
-              const result = executor.execute(battle, context);
-              abilityResults.push(result);
-            }
-            // Remove passive effects before moving to graveyard
-            this.removePassiveEffects(battle, target, opponent.userId);
-            const targetIndex = opponent.board.indexOf(target);
-            opponent.board.splice(targetIndex, 1);
-            opponent.graveyard.push(target);
+          const fallen = [[target, opponent], [attacker, currentPlayer]] as const;
+          for (const [unit, owner] of fallen) {
+            if (unit.health > 0) continue;
+            unit.health = 0;
+            this.removePassiveEffects(battle, unit, owner.userId);
+            owner.board.splice(owner.board.indexOf(unit), 1);
+            owner.graveyard.push(unit);
           }
-
-          // Handle attacker death with ON_DEATH abilities
-          if (attacker.health <= 0) {
-            const onDeathAbilities = this.getCardAbilities(
-              attacker,
-              AbilityTrigger.ON_DEATH,
-            );
-            for (const ability of onDeathAbilities) {
-              const context: AbilityContext = {
-                battleId: battle.id,
-                sourceCardId: attacker.id,
-                sourcePlayerId: userId,
-                ability,
-              };
-              const result = executor.execute(battle, context);
-              abilityResults.push(result);
+          for (const [unit, owner] of fallen) {
+            if (unit.health > 0) continue;
+            for (const ability of getCardAbilities(unit, AbilityTrigger.ON_DEATH)) {
+              abilityResults.push(this.executeRankedAbility(battle, {
+                battleId: battle.id, sourceCardId: unit.id, sourcePlayerId: owner.userId, ability,
+              }));
             }
-            // Remove passive effects before moving to graveyard
-            this.removePassiveEffects(battle, attacker, userId);
-            const attackerIndex = currentPlayer.board.indexOf(attacker);
-            currentPlayer.board.splice(attackerIndex, 1);
-            currentPlayer.graveyard.push(attacker);
           }
         }
         return { success: true, abilityResults };
@@ -760,8 +740,9 @@ export class BattleManager {
 
       case BattleAction.END_TURN: {
         // Process ON_TURN_END abilities for current player
-        for (const card of currentPlayer.board) {
-          const onTurnEndAbilities = this.getCardAbilities(
+        for (const card of [...currentPlayer.board]) {
+          if (card.health <= 0) continue;
+          const onTurnEndAbilities = getCardAbilities(
             card,
             AbilityTrigger.ON_TURN_END,
           );
@@ -772,7 +753,7 @@ export class BattleManager {
               sourcePlayerId: userId,
               ability,
             };
-            const result = executor.execute(battle, context);
+            const result = this.executeRankedAbility(battle, context);
             abilityResults.push(result);
           }
         }
@@ -786,14 +767,19 @@ export class BattleManager {
 
         const nextPlayer =
           battle.currentTurn === 1 ? battle.player1 : battle.player2;
-        nextPlayer.energy = Math.min(
-          config.game.maxEnergy,
-          Math.floor(battle.turnNumber / 2) + 1,
-        );
+        beginRankedTurn(nextPlayer, battle.turnNumber);
+        if (nextPlayer.health === 0) {
+          battle.status = BattleStatus.COMPLETED;
+          battle.winnerId = currentPlayer.userId;
+          battle.endedAt = new Date();
+          this.cleanupBattle(battle.id);
+          return { success: true, abilityResults };
+        }
 
         // Process ON_TURN_START abilities for next player
-        for (const card of nextPlayer.board) {
-          const onTurnStartAbilities = this.getCardAbilities(
+        for (const card of [...nextPlayer.board]) {
+          if (card.health <= 0) continue;
+          const onTurnStartAbilities = getCardAbilities(
             card,
             AbilityTrigger.ON_TURN_START,
           );
@@ -804,7 +790,7 @@ export class BattleManager {
               sourcePlayerId: nextPlayer.userId,
               ability,
             };
-            const result = executor.execute(battle, context);
+            const result = this.executeRankedAbility(battle, context);
             abilityResults.push(result);
           }
         }
@@ -812,52 +798,8 @@ export class BattleManager {
         return { success: true, abilityResults };
       }
 
-      case BattleAction.USE_ABILITY: {
-        // Find the card with the ability
-        const card = currentPlayer.board.find((c) => c?.id === payload.cardId);
-        if (!card) {
-          return { success: false, error: "Card not found on board" };
-        }
-
-        // Find the specific ability
-        const ability = this.getAbilityById(card, payload.abilityId);
-        if (!ability) {
-          return { success: false, error: "Ability not found on card" };
-        }
-
-        // Check if ability is on cooldown
-        const cooldownManager = executor.getCooldownManager();
-        if (cooldownManager.isOnCooldown(card.id, ability.id)) {
-          const remaining = cooldownManager.getRemainingCooldown(
-            card.id,
-            ability.id,
-          );
-          return {
-            success: false,
-            error: `Ability on cooldown (${remaining} turns remaining)`,
-          };
-        }
-
-        // Create ability context
-        const context: AbilityContext = {
-          battleId: battle.id,
-          sourceCardId: card.id,
-          sourcePlayerId: userId,
-          ability,
-          selectedTargetId: payload.targetId,
-        };
-
-        // Execute the ability
-        const result = executor.execute(battle, context);
-        abilityResults.push(result);
-
-        if (!result.success) {
-          return { success: false, error: result.error };
-        }
-
-        // Broadcast ability result
-        return { success: true, abilityResults };
-      }
+      case BattleAction.USE_ABILITY:
+        return { success: false, code: "automatic_skill", error: "Skills trigger automatically" };
 
       case BattleAction.SURRENDER: {
         battle.status = BattleStatus.COMPLETED;
@@ -874,51 +816,20 @@ export class BattleManager {
     }
   }
 
-  /**
-   * Get abilities from a card that match the specified trigger
-   */
-  private getCardAbilities(
-    card: Card,
-    trigger: AbilityTrigger,
-  ): AbilityDefinition[] {
-    if (!card.abilities || card.abilities.length === 0) {
-      return [];
-    }
-
-    // Card abilities are stored as strings or objects
-    // Parse them into AbilityDefinition objects
-    const abilities: AbilityDefinition[] = [];
-    for (const ability of card.abilities) {
-      if (typeof ability === "object" && ability !== null) {
-        const abilityDef = ability as AbilityDefinition;
-        if (abilityDef.trigger === trigger) {
-          abilities.push(abilityDef);
-        }
+  private executeRankedAbility(battle: BattleState, context: AbilityContext): AbilityResult {
+    const before = [battle.player1, battle.player2].flatMap((owner) =>
+      owner.board.map((unit) => ({ unit, owner })));
+    const result = this.getAbilityExecutor(battle.id).execute(battle, context);
+    for (const { unit, owner } of before) {
+      if (!result.stateChanges.some((change) => change.type === "death" && change.targetId === unit.id)) continue;
+      this.removePassiveEffects(battle, unit, owner.userId);
+      for (const ability of getCardAbilities(unit, AbilityTrigger.ON_DEATH)) {
+        this.executeRankedAbility(battle, {
+          battleId: battle.id, sourceCardId: unit.id, sourcePlayerId: owner.userId, ability,
+        });
       }
     }
-    return abilities;
-  }
-
-  /**
-   * Get a specific ability from a card by ID
-   */
-  private getAbilityById(
-    card: Card,
-    abilityId: string,
-  ): AbilityDefinition | null {
-    if (!card.abilities || card.abilities.length === 0) {
-      return null;
-    }
-
-    for (const ability of card.abilities) {
-      if (typeof ability === "object" && ability !== null) {
-        const abilityDef = ability as AbilityDefinition;
-        if (abilityDef.id === abilityId) {
-          return abilityDef;
-        }
-      }
-    }
-    return null;
+    return result;
   }
 
   /**

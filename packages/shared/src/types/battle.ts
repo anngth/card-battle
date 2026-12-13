@@ -22,6 +22,9 @@ export interface BattlePlayer {
   health: number;
   energy: number;
   hand: Card[];
+  deck?: Card[];
+  spentAttackers?: string[];
+  shortages?: number;
   board: Card[];
   graveyard: Card[];
 }
@@ -41,14 +44,17 @@ export interface BattleState {
   endedAt?: Date;
 }
 
-export interface BattlePlayerView extends Omit<BattlePlayer, "deckId" | "hand"> {
+export interface BattlePlayerView extends Omit<BattlePlayer, "deckId" | "hand" | "deck" | "spentAttackers"> {
   handCount: number;
+  deckCount?: number;
+  readyAttackers?: string[];
   hand?: Card[];
 }
 
 export interface BattleView extends Omit<BattleState, "player1" | "player2"> {
   player1: BattlePlayerView;
   player2: BattlePlayerView;
+  playOptions?: RankedPlayOption[];
 }
 
 export enum BattleAction {
@@ -62,7 +68,14 @@ export enum BattleAction {
 export interface PlayCardAction {
   action: BattleAction.PLAY_CARD;
   cardId: string;
-  position: number;
+  targetId?: string;
+  position?: number;
+}
+
+export interface RankedPlayOption {
+  cardId: string;
+  targetId?: string;
+  cost: number;
 }
 
 export interface AttackAction {
@@ -97,7 +110,8 @@ export const BattleActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal(BattleAction.PLAY_CARD),
     cardId: z.string(),
-    position: z.number().min(0).max(6)
+    targetId: z.string().optional(),
+    position: z.number().int().nonnegative().optional(),
   }),
   z.object({
     action: z.literal(BattleAction.ATTACK),

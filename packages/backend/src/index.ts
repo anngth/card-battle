@@ -9,6 +9,7 @@ import { cardRoutes } from "./routes/cards";
 import { deckRoutes } from "./routes/decks";
 import { battleRoutes } from "./routes/battles";
 import { userRoutes } from "./routes/users";
+import { practiceRoutes } from "./routes/practice";
 import { initDatabase, sql as pgClient } from "./db/init";
 import { registerAuthenticate } from "./plugins/authenticate";
 import { BattleManager } from "./services/BattleManager";
@@ -72,6 +73,7 @@ await fastify.register(userRoutes, { prefix: "/api/v1/users" });
 await fastify.register(cardRoutes, { prefix: "/api/v1/cards" });
 await fastify.register(deckRoutes, { prefix: "/api/v1/decks" });
 await fastify.register(battleRoutes, { prefix: "/api/v1/battles" });
+await fastify.register(practiceRoutes, { prefix: "/api/v1/practice" });
 
 // Initialize Battle Manager (WebSocket handler)
 new BattleManager(fastify);

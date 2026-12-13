@@ -1,7 +1,13 @@
 import { useAuthStore, ClientUser } from "../store/auth";
-import type { Card, Deck, UserCard } from "@tk/shared";
+import type { Card, Deck, PracticeView, UserCard } from "@tk/shared";
 
 const API_BASE = "";
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 async function refreshAccessToken(): Promise<boolean> {
   const { refreshToken } = useAuthStore.getState();
@@ -32,13 +38,13 @@ async function request<T = unknown>(
 ): Promise<{ data: T }> {
   const { accessToken } = useAuthStore.getState();
 
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...((options.headers as Record<string, string>) || {}),
-  };
+  const headers = new Headers(options.headers);
+  if (options.body != null && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
 
   if (accessToken) {
-    headers["Authorization"] = `Bearer ${accessToken}`;
+    headers.set("Authorization", `Bearer ${accessToken}`);
   }
 
   const response = await fetch(`${API_BASE}${url}`, {
@@ -64,7 +70,7 @@ async function request<T = unknown>(
     const error = await response
       .json()
       .catch(() => ({ error: "Request failed" }));
-    throw new Error(error.error || "Request failed");
+    throw new ApiError(error.error || "Request failed", response.status);
   }
 
   const data = await response.json();
@@ -107,6 +113,13 @@ export async function getCollection(userId: string): Promise<CollectionCard[]> {
 export async function getDecks(): Promise<Deck[]> {
   const { data } = await apiClient.get<{ decks: Deck[] }>("/api/v1/decks");
   return data.decks;
+}
+
+export const practiceResource = "/api/v1/practice";
+
+export async function getPracticeMatch(): Promise<PracticeView | null> {
+  const { data } = await apiClient.get<{ match: PracticeView | null }>(practiceResource);
+  return data.match;
 }
 
 // Auth API helpers

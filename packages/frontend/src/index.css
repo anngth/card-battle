@@ -32,15 +32,15 @@ body {
 
 /* Faction Colors */
 .faction-wei {
-  @apply bg-gradient-to-br from-red-900 to-black;
+  @apply bg-gradient-to-br from-blue-900 to-black;
 }
 
 .faction-shu {
-  @apply bg-gradient-to-br from-green-800 to-yellow-600;
+  @apply bg-gradient-to-br from-green-800 to-black;
 }
 
 .faction-wu {
-  @apply bg-gradient-to-br from-blue-800 to-purple-800;
+  @apply bg-gradient-to-br from-red-800 to-black;
 }
 
 /* Card Styles */

@@ -6,6 +6,7 @@ export * from "./types/user";
 
 // Battle
 export * from "./types/battle";
+export * from "./types/practice";
 
 // Abilities
 export * from "./types/abilities";

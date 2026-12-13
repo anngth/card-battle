@@ -1,3 +1,5 @@
+import { useTranslation } from "../i18n/locale";
+import { factionText, localizedError } from "../i18n/gameText";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
 
@@ -12,7 +14,9 @@ interface LeaderboardEntry {
 }
 
 export default function Leaderboard() {
-  const { data: leaderboard, isLoading } = useQuery({
+  const { t, locale, number } = useTranslation();
+  const percent = new Intl.NumberFormat(locale, { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const { data: leaderboard, isLoading, error, refetch } = useQuery({
     queryKey: ["leaderboard"],
     queryFn: async () => {
       const response = await apiClient.get<{ leaderboard: LeaderboardEntry[] }>(
@@ -33,30 +37,36 @@ export default function Leaderboard() {
     if (rank === 1) return "🥇";
     if (rank === 2) return "🥈";
     if (rank === 3) return "🥉";
-    return `${rank}`;
+    return number(rank);
   };
 
   return (
     <div className="max-w-4xl mx-auto">
-      <h1 className="text-3xl font-bold text-white mb-6">Leaderboard</h1>
+      <h1 className="text-3xl font-bold text-white mb-6">{t("leaderboard")}</h1>
 
       <div className="bg-gray-800 rounded-lg overflow-hidden">
         {/* Loading State */}
         {isLoading && (
-          <div className="text-center py-12">
-            <div className="inline-block animate-spin rounded-full h-12 w-12 border-4 border-gray-700 border-t-blue-500"></div>
-            <p className="text-gray-400 mt-4">Loading rankings...</p>
+          <div className="text-center py-12" role="status">
+            <div aria-hidden="true" className="inline-block animate-spin rounded-full h-12 w-12 border-4 border-gray-700 border-t-blue-500"></div>
+            <p className="text-gray-400 mt-4">{t("rankingsLoading")}</p>
           </div>
         )}
 
         {/* Empty State */}
-        {!isLoading && (!leaderboard || leaderboard.length === 0) && (
+        {error && !leaderboard && (
+          <div className="game-alert flex items-center justify-between gap-3 p-4" role="alert">
+            <p>{localizedError(error, t, locale)}</p>
+            <button type="button" className="game-button" onClick={() => void refetch()}>{t("retry")}</button>
+          </div>
+        )}
+        {!isLoading && !error && (!leaderboard || leaderboard.length === 0) && (
           <div className="text-center py-12">
             <div className="text-6xl mb-4">🏆</div>
             <h2 className="text-2xl font-bold text-gray-400 mb-2">
-              No rankings yet
+              {t("emptyRankings")}
             </h2>
-            <p className="text-gray-500">Be the first to compete!</p>
+            <p className="text-gray-500">{t("firstCompetitor")}</p>
           </div>
         )}
 
@@ -67,25 +77,25 @@ export default function Leaderboard() {
               <thead>
                 <tr className="bg-gray-700">
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-300 uppercase tracking-wider">
-                    Rank
+                    {t("rank")}
                   </th>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-300 uppercase tracking-wider">
-                    Player
+                    {t("rankPlayer")}
                   </th>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-300 uppercase tracking-wider">
-                    Faction
+                    {t("faction")}
                   </th>
                   <th className="px-6 py-4 text-center text-xs font-medium text-gray-300 uppercase tracking-wider">
-                    Rating
+                    {t("rating")}
                   </th>
                   <th className="px-6 py-4 text-center text-xs font-medium text-gray-300 uppercase tracking-wider">
-                    Wins
+                    {t("wins")}
                   </th>
                   <th className="px-6 py-4 text-center text-xs font-medium text-gray-300 uppercase tracking-wider">
-                    Losses
+                    {t("losses")}
                   </th>
                   <th className="px-6 py-4 text-center text-xs font-medium text-gray-300 uppercase tracking-wider">
-                    Win Rate
+                    {t("winRate")}
                   </th>
                 </tr>
               </thead>
@@ -94,8 +104,8 @@ export default function Leaderboard() {
                   const rank = index + 1;
                   const winRate =
                     entry.totalBattles > 0
-                      ? ((entry.wins / entry.totalBattles) * 100).toFixed(1)
-                      : "0.0";
+                      ? entry.wins / entry.totalBattles
+                      : 0;
 
                   return (
                     <tr
@@ -116,26 +126,26 @@ export default function Leaderboard() {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="text-sm text-gray-300">
-                          {entry.faction}
+                          {factionText(entry.faction, t)}
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-center">
                         <div className="text-lg font-bold text-yellow-400">
-                          {entry.rating}
+                          {number(entry.rating)}
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-center">
                         <div className="text-sm text-green-400">
-                          {entry.wins}
+                          {number(entry.wins)}
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-center">
                         <div className="text-sm text-red-400">
-                          {entry.losses}
+                          {number(entry.losses)}
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-center">
-                        <div className="text-sm text-blue-400">{winRate}%</div>
+                        <div className="text-sm text-blue-400">{percent.format(winRate)}</div>
                       </td>
                     </tr>
                   );

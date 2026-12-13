@@ -1,4 +1,6 @@
-import React, { Component, ReactNode } from "react";
+import React, { Component, type ReactNode } from "react";
+import { LanguageSelect, useTranslation } from "../i18n/locale";
+import type { MessageKey } from "../i18n/messages";
 
 interface Props {
   children: ReactNode;
@@ -7,7 +9,31 @@ interface Props {
 
 interface State {
   hasError: boolean;
-  error?: Error;
+}
+
+export function ErrorScreen({ title, description, onRetry }: {
+  title: MessageKey;
+  description: MessageKey;
+  onRetry?: () => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <main className="game-width game-page">
+      <section className="game-panel error-screen">
+        <div className="error-screen-header">
+          <span className="brand-seal" aria-hidden="true">漢</span>
+          <LanguageSelect />
+        </div>
+        <h1>{t(title)}</h1>
+        <p>{t(description)}</p>
+        <div className="button-group">
+          {onRetry && <button type="button" className="game-button game-button--primary" onClick={onRetry}>{t("retry")}</button>}
+          <a href="/" className="game-button">{t("goHome")}</a>
+        </div>
+      </section>
+    </main>
+  );
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -16,8 +42,8 @@ export class ErrorBoundary extends Component<Props, State> {
     this.state = { hasError: false };
   }
 
-  static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, error };
+  static getDerivedStateFromError(): State {
+    return { hasError: true };
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
@@ -25,42 +51,13 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   handleRetry = () => {
-    this.setState({ hasError: false, error: undefined });
+    this.setState({ hasError: false });
   };
 
   render() {
-    if (this.state.hasError) {
-      if (this.props.fallback) {
-        return this.props.fallback;
-      }
-
-      return (
-        <div className="min-h-screen bg-gray-900 flex items-center justify-center p-4">
-          <div className="bg-gray-800 rounded-lg p-8 max-w-md w-full text-center">
-            <div className="text-6xl mb-4">⚠️</div>
-            <h1 className="text-2xl font-bold text-white mb-2">
-              Something went wrong
-            </h1>
-            <p className="text-gray-400 mb-6">
-              An unexpected error occurred. Please try again.
-            </p>
-            {this.state.error && (
-              <p className="text-red-400 text-sm mb-6 font-mono bg-gray-900 p-3 rounded">
-                {this.state.error.message}
-              </p>
-            )}
-            <button
-              onClick={this.handleRetry}
-              className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded transition"
-            >
-              Try Again
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    return this.props.children;
+    if (!this.state.hasError) return this.props.children;
+    if (this.props.fallback) return this.props.fallback;
+    return <ErrorScreen title="titleError" description="errorDescription" onRetry={this.handleRetry} />;
   }
 }
 

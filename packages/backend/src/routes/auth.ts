@@ -2,14 +2,14 @@ import { FastifyPluginAsync } from "fastify";
 import * as argon2 from "argon2";
 import { RegisterSchema, LoginSchema } from "@tk/shared";
 import { db } from "../db/init";
-import { users, userStats, userCards, cards } from "../db/schema";
-import { eq, or, sql } from "drizzle-orm";
+import { users, userStats } from "../db/schema";
+import { eq, or } from "drizzle-orm";
 import { ZodError } from "zod";
+import { provisionStarter, starterFaction } from "../services/practice/decks";
 
 const authRateLimit = {
   config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
 };
-
 export const authRoutes: FastifyPluginAsync = async (fastify) => {
   // Register new user
   fastify.post("/register", authRateLimit, async (request, reply) => {
@@ -51,7 +51,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
           });
 
         await tx.insert(userStats).values({ userId: created.id });
-        await giveStarterCards(tx, created.id, body.faction);
+        await provisionStarter(tx, created.id, starterFaction(body.faction), 3);
         return created;
       });
 
@@ -188,27 +188,3 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 };
-
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-async function giveStarterCards(tx: Tx, userId: string, faction: string) {
-  // Get 10 starter cards based on faction
-  const starterCards = await tx
-    .select({ id: cards.id })
-    .from(cards)
-    .where(or(eq(cards.faction, faction), eq(cards.faction, "Neutral")))
-    .orderBy(cards.energyCost)
-    .limit(10);
-
-  if (starterCards.length === 0) return;
-
-  await tx
-    .insert(userCards)
-    .values(
-      starterCards.map((card) => ({ userId, cardId: card.id, quantity: 3 }))
-    )
-    .onConflictDoUpdate({
-      target: [userCards.userId, userCards.cardId],
-      set: { quantity: sql`${userCards.quantity} + 3` },
-    });
-}

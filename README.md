@@ -40,14 +40,24 @@ packages/
 
 ## Features
 
-- **Factions**: Wei (Blue), Shu (Red), Wu (Green)
+- **Factions**: Wei (Blue), Shu (Green), Wu (Red)
+- **Card art**: Vertical 2:3 portraits with a gouache and ink-wash finish. [Art direction and character references](packages/frontend/src/assets/card-art-v2/PROMPTS.md)
 - **Card Types**: Generals, Soldiers, Stratagems, Equipment
 - **Abilities**: ON_PLAY, ON_ATTACK, ON_DEATH, BUFF, DEBUFF, HEAL, DAMAGE
 - **Deck Building**: 20-30 cards, faction-specific
+- **Solo Practice**: Play a turn-based match against a computer opponent with a 20-card deck and rematch from the result screen.
 - **Real-time PvP**: WebSocket battles
 - **Battle Results**: History, leaderboard, win and loss stats
 
 ## Game Flow
+
+Use the language selector to switch the interface, card text, and practice battle logs between English and Vietnamese.
+
+New accounts receive a playable starter deck for their faction. Choose **Play vs. Computer** on the home page and select **Start match**. Existing accounts can use an eligible deck or select **Use starter deck** to receive one.
+
+Practice uses six unit slots and up to seven cards in hand. Units wait until their next turn to attack. Guard units protect their commander, and a missed mandatory draw causes supply damage at the end of the round. Solo sessions can resume after a page reload while the backend is running. Practice matches expire after one hour of inactivity and end when the backend restarts.
+
+To play PvP:
 
 1. Register → Choose faction
 2. Build deck (20-30 cards)
@@ -62,8 +72,6 @@ npm run dev           # Start both servers
 npm run build         # Production build
 npm test              # Run tests
 ```
-
-See the [test plan](TEST_PLAN.md) for PostgreSQL integration tests and release checks.
 
 ## Environment Variables
 

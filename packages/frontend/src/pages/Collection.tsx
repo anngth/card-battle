@@ -1,105 +1,54 @@
+import { abilityName, cardLine, cardName, factionText, localizedError, typeText } from "../i18n/gameText";
+import { useTranslation } from "../i18n/locale";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { CardType, Faction } from "@tk/shared";
-import Card from "../components/Card";
-import { getCollection } from "../api/client";
+import { getCollection, type CollectionCard } from "../api/client";
 import { useAuthStore } from "../store/auth";
+import CardArt from "../components/CardArt";
+import CardFilters, { emptyFilter, matchesCard } from "../components/game/CardFilters";
+import GameCard, { CardStats, FactionMark } from "../components/game/GameCard";
+import GameDialog from "../components/game/GameDialog";
 
 export default function Collection() {
+  const { t, locale } = useTranslation();
   const user = useAuthStore((state) => state.user);
-  const [filterFaction, setFilterFaction] = useState<Faction | "ALL">("ALL");
-  const [filterType, setFilterType] = useState<string>("ALL");
-
-  const { data: collection, isLoading, error } = useQuery({
+  const [filter, setFilter] = useState(emptyFilter);
+  const [inspect, setInspect] = useState<CollectionCard | null>(null);
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["collection", user?.id],
     queryFn: () => getCollection(user!.id),
     enabled: !!user,
   });
-
-  const filteredCards = collection?.filter((card) => {
-    if (filterFaction !== "ALL" && card.faction !== filterFaction) return false;
-    if (filterType !== "ALL" && card.type !== filterType) return false;
-    return true;
-  });
+  const cards = data ?? [];
+  const matches = cards.filter((card) => matchesCard(card, filter));
+  const costs = [...new Set(cards.map(({ energyCost }) => energyCost))].sort((a, b) => a - b);
 
   return (
-    <div className="max-w-7xl mx-auto">
-      <h1 className="text-3xl font-bold text-white mb-6">Card Collection</h1>
-
-      {/* Filters */}
-      <div className="bg-gray-800 rounded-lg p-4 mb-6">
-        <div className="flex flex-wrap gap-4">
-          {/* Faction Filter */}
-          <div>
-            <label className="block text-sm text-gray-400 mb-2">Faction</label>
-            <select
-              value={filterFaction}
-              onChange={(e) =>
-                setFilterFaction(e.target.value as Faction | "ALL")
-              }
-              className="bg-gray-700 text-white rounded px-3 py-2 border border-gray-600"
-            >
-              <option value="ALL">All Factions</option>
-              {Object.values(Faction).map((faction) => <option key={faction}>{faction}</option>)}
-            </select>
-          </div>
-
-          {/* Type Filter */}
-          <div>
-            <label className="block text-sm text-gray-400 mb-2">Type</label>
-            <select
-              value={filterType}
-              onChange={(e) => setFilterType(e.target.value)}
-              className="bg-gray-700 text-white rounded px-3 py-2 border border-gray-600"
-            >
-              <option value="ALL">All Types</option>
-              {Object.values(CardType).map((type) => <option key={type}>{type}</option>)}
-            </select>
-          </div>
-
-          {/* Stats */}
-          <div className="ml-auto flex items-end">
-            <div className="text-right">
-              <div className="text-sm text-gray-400">Total Cards</div>
-              <div className="text-2xl font-bold text-white">
-                {collection?.length || 0}
-              </div>
-            </div>
-          </div>
+    <>
+      <header className="page-heading"><h1>{t("cardCollection")}</h1><p>{t("collectionLead")}</p></header>
+      <section className="collection-toolbar game-panel" aria-label={t("filters")}>
+        <p className="collection-count" role="status">{isLoading ? t("loading") : t("collectionCount", { count: matches.length, total: cards.length })}</p>
+        <CardFilters value={filter} onChange={setFilter} costs={costs} />
+      </section>
+      {error && <p className="game-alert" role="alert">{localizedError(error, t, locale)} <button type="button" className="game-button"
+        onClick={() => void refetch()}>{t("retry")}</button></p>}
+      {!isLoading && !error && (matches.length ? (
+        <div className="collection-grid">
+          {matches.map((card) => <GameCard key={card.id} card={card} variant="collection"
+            state={`${factionText(card.faction, t)} · ${t("ownedCount", { count: card.quantity })}`} onChoose={() => setInspect(card)} />)}
         </div>
-      </div>
-
-      {/* Loading State */}
-      {isLoading && (
-        <div className="text-center py-12">
-          <div className="inline-block animate-spin rounded-full h-12 w-12 border-4 border-gray-700 border-t-blue-500"></div>
-          <p className="text-gray-400 mt-4">Loading collection...</p>
-        </div>
+      ) : <p className="game-panel empty-state">{t(cards.length ? "noCards" : "emptyCollection")}</p>)}
+      {inspect && (
+        <GameDialog title={cardName(inspect, locale)} onClose={() => setInspect(null)}>
+          <CardArt card={inspect} className="card-detail-art" />
+          <p className="detail-meta"><FactionMark faction={inspect.faction} /> {factionText(inspect.faction, t)} · {typeText(inspect.type, locale)} · {t("energyCount", { count: inspect.energyCost })}</p>
+          <CardStats card={inspect} />
+          {inspect.abilities.map((ability) => <p key={ability.id}><strong>{abilityName(ability.name, locale)}</strong> · {cardLine(ability.description, locale)}</p>)}
+          {inspect.flavorText && <p>{cardLine(inspect.flavorText, locale)}</p>}
+          <div className="button-group"><Link className="game-button" to="/deck-builder">{t("openDeckBuilder")}</Link></div>
+        </GameDialog>
       )}
-
-      {error && <p role="alert" className="text-red-400">{error.message}</p>}
-      {!isLoading && !error && (!filteredCards || filteredCards.length === 0) && (
-        <div className="text-center py-12">
-          <div className="text-6xl mb-4">📦</div>
-          <h2 className="text-2xl font-bold text-gray-400 mb-2">
-            No cards found
-          </h2>
-          <p className="text-gray-500">
-            {filterFaction !== "ALL" || filterType !== "ALL"
-              ? "Try adjusting your filters"
-              : "Start playing to collect cards!"}
-          </p>
-        </div>
-      )}
-
-      {/* Card Grid */}
-      {!isLoading && filteredCards && filteredCards.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-          {filteredCards.map((card) => (
-            <Card key={card.id} card={card} />
-          ))}
-        </div>
-      )}
-    </div>
+    </>
   );
 }

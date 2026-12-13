@@ -13,6 +13,7 @@ export enum Faction {
 export enum CardType {
   GENERAL = 'General',
   SOLDIER = 'Soldier',
+  ADVISOR = 'Advisor',
   STRATAGEM = 'Stratagem',
   EQUIPMENT = 'Equipment'
 }
